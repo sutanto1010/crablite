@@ -4,12 +4,7 @@
 
 ## 1. Project Overview
 
-This project aims to build a Rust + SolidJS SQLite database management tool, striving for ultimate simplicity and lightweight. Users can directly manage local SQLite database files, execute SQL queries, and view/edit data through a browser.
-
-**Core Goals**:
-- **Lightweight**: Single binary distribution, ready to use out of the box. Docker image size is only **~6.5MB**.
-- **High Performance**: Runtime memory usage is only **~700KB**. Capable of smoothly handling large data displays.
-- **Simple & Easy to Use**: UI design based on the "Less is More" principle, focusing on core SQL operations.
+Crablite manages SQLite files and Redis databases through a Rust backend and a SolidJS browser workspace. Both engines share connection management, editor tabs and saved queries. SQLite provides table and schema tools. Redis provides key browsing and a command console.
 
 ## 2. Tech Stack Architecture
 
@@ -33,6 +28,7 @@ Adopts a frontend-backend separation architecture, but in the production environ
 graph TD
     User[User Browser] <--> |HTTP/WebSocket| Backend[Rust Axum Server]
     Backend <--> |SQLx| SQLite[SQLite DB File]
+    Backend <--> |redis-rs| Redis[Redis]
     Backend --> |Serve| Static[Frontend Static Resources - SolidJS Build Artifacts]
 ```
 
@@ -43,11 +39,13 @@ crablite/
 │   ├── Cargo.toml
 │   └── src/
 │       ├── main.rs     # Entry point & Routing
+│       ├── database.rs
 │       ├── state.rs    # Global state
 │       └── handlers/   # API handlers
 │           ├── mod.rs
 │           ├── connection.rs
 │           ├── query.rs
+│           ├── redis.rs
 │           └── health.rs
 ├── frontend/           # Frontend source code (SolidJS)
 │   ├── package.json
@@ -62,13 +60,11 @@ crablite/
 ## 4. Core Functional Modules & API Design
 
 ### 4.1 Connection Management
-Manage SQLite database connections.
-| **API**:
-  - `POST /api/connect`: Connect to a local SQLite file.
-    - **Request**: `{ "path": "test.db", "create": true }`
-    - Subdirectory paths are supported: `{ "path": "rust/sqlite.db" }` for mounted volumes like `./rust/data/db:/app/db/rust`
-  - `GET /api/db-files`: List available database files in the `DB_DIR` directory (default: `./db`, recursively scans subdirectories).
-  - `GET /api/health`: Health check.
+The browser posts `{"kind":"sqlite","path":"app.db"}` or `{"kind":"redis","url":"redis://cache:6379/0"}` to `/api/connect` and sends the returned ID in `x-connection-id`. The database module resolves that ID to a SQLite pool or Redis connection before a handler runs. An expired ID fails with HTTP 409. Legacy path-only SQLite calls have a separate default connection.
+
+`GET /api/connection` returns a credential-free connection description. `DELETE /api/connection` closes the workspace connection. File management stays under `/api/db-files`.
+
+`POST /api/redis/keys` runs a cursor-based scan and pipelines the type and TTL lookups. `POST /api/redis/command` executes a single data command. The console displays the Redis reply and refreshes the key list after a write.
 
 ### 4.2 Database Metadata
 Used for displaying database structure through the read-only Schema Explorer.

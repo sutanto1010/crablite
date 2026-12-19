@@ -9,11 +9,12 @@ use axum::{
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tokio::sync::RwLock;
+use tokio::sync::Mutex;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
+mod database;
 mod handlers;
 mod self_update;
 mod state;
@@ -31,7 +32,7 @@ use state::AppState;
 #[command(
     name = "crablite",
     version,
-    about = "Extremely lightweight SQLite web administration tool"
+    about = "Lightweight database administration for SQLite and Redis"
 )]
 struct Cli {
     /// Check GitHub Releases and self-update the binary + dist/ in place.
@@ -155,7 +156,7 @@ async fn main() {
         .expect("Failed to initialize open tabs table");
 
     let state = AppState {
-        db: Arc::new(RwLock::new(None)),
+        connections: Arc::new(Mutex::new(database::Connections::default())),
         metadata_db: metadata_pool,
         db_dir,
         api_key,
@@ -174,6 +175,9 @@ async fn main() {
 
     let protected_routes = Router::new()
         .route("/connect", post(connect_db))
+        .route("/connection", get(database::current).delete(database::disconnect))
+        .route("/redis/keys", post(handlers::redis::scan))
+        .route("/redis/command", post(handlers::redis::command))
         .route("/db-files", get(list_dbs))
         .route("/db-files/rename", post(rename_db_file))
         .route("/db-files/{*path}", axum::routing::put(replace_db_file).delete(delete_db_file))

@@ -1,4 +1,4 @@
-import { createSignal, createMemo } from "solid-js";
+import { batch, createSignal, createMemo } from "solid-js";
 import * as api from "./api";
 
 export type QueryResult = api.QueryResult;
@@ -37,7 +37,12 @@ export const applyTheme = (value: "light" | "dark") => {
     document.documentElement.classList.toggle("dark", value === "dark");
 };
 
-export const [currentDbPath, setCurrentDbPath] = createSignal<string>(localStorage.getItem("last-db-file") || "");
+export const [connection, setConnection] = createSignal<api.Connection | null>(null);
+export const currentDbPath = () => connection()?.name || "";
+export const isRedis = () => connection()?.kind === "redis";
+export const isSQLite = () => connection()?.kind === "sqlite";
+export const [isConnecting, setIsConnecting] = createSignal(false);
+export const [redisRevision, refreshRedisKeys] = createSignal(0);
 export const [dbFiles, setDbFiles] = createSignal<DbFileInfo[]>([]);
 export const [isLoadingDbFiles, setIsLoadingDbFiles] = createSignal(false);
 
@@ -93,13 +98,8 @@ const loadTabsForDb = (dbPath: string): PersistedState | null => {
 const toQueryTabs = (persisted: PersistedState): QueryTab[] =>
     persisted.tabs.map((t) => ({ id: t.id, name: t.name, sql: t.sql, result: null, page: 1, pageSize: 100 }));
 
-const initialDbPath = localStorage.getItem("last-db-file") || "";
-const initialPersisted = loadTabsForDb(initialDbPath);
-const initialTabs: QueryTab[] = initialPersisted ? toQueryTabs(initialPersisted) : [defaultTab()];
-const initialActiveId: string = initialPersisted ? initialPersisted.activeTabId : initialTabs[0].id;
-
-const [tabsSignal, _setTabs] = createSignal<QueryTab[]>(initialTabs);
-const [activeTabIdSignal, _setActiveTabId] = createSignal<string>(initialActiveId);
+const [tabsSignal, _setTabs] = createSignal<QueryTab[]>([defaultTab()]);
+const [activeTabIdSignal, _setActiveTabId] = createSignal<string>(tabsSignal()[0].id);
 
 export const tabs = tabsSignal;
 export const activeTabId = activeTabIdSignal;
@@ -120,6 +120,7 @@ const buildServerPayload = () => {
 };
 const writePersistNow = () => {
     try {
+        if (!currentDbPath()) return;
         const key = tabsKey(currentDbPath());
         const { tabs: payloadTabs, activeTabId: payloadActive } = buildServerPayload();
         if (!payloadActive) return;
@@ -186,6 +187,10 @@ export const [isMetadataLoading, setIsMetadataLoading] = createSignal(false);
 export const [metadataError, setMetadataError] = createSignal<string | null>(null);
 export const [health, setHealth] = createSignal<api.HealthResult | null>(null);
 
+const desktop = window.matchMedia("(min-width: 48rem)");
+export const [wideLayout, setWideLayout] = createSignal(desktop.matches);
+desktop.addEventListener("change", () => setWideLayout(desktop.matches));
+
 export const [paletteOpen, setPaletteOpen] = createSignal(false);
 
 const onUnauthorized = () => setIsAuthModalOpen(true);
@@ -219,13 +224,14 @@ export const syncTabsFromServer = async (dbPath?: string): Promise<boolean> => {
     const key = apiKey();
     // Only sync the currently-visible DB to avoid applying stale responses after a switch.
     if (!key || !targetDb || targetDb !== currentDbPath()) return false;
+    const before = tabsSignal();
     let server: api.OpenTabsState | null = null;
     try {
         server = await api.fetchOpenTabs(targetDb, key, onUnauthorized);
     } catch {
         return false;
     }
-    if (!server || targetDb !== currentDbPath()) return false;
+    if (!server || targetDb !== currentDbPath() || before !== tabsSignal()) return false;
     const sanitized = sanitizePersisted({ tabs: server.tabs, activeTabId: server.active_tab_id });
     if (!sanitized) return false;
     const local = tabsSignal();
@@ -241,32 +247,53 @@ export const syncTabsFromServer = async (dbPath?: string): Promise<boolean> => {
     return true;
 };
 
-export const resetStore = () => {
-    setTables([]);
-    setCurrentTable(null);
-    restoreTabsForDb(currentDbPath());
-    setDatabaseSchema(null);
-    setTableSchema(null);
-    setSqliteInternals(null);
-    setSelectedSchemaObject(null);
-    setMetadataError(null);
+const activate = (next: api.Connection | null) => {
+    if (api.connectionId() && api.connectionId() !== next?.id) {
+        void api.disconnect(apiKey()).catch(() => {});
+    }
+    if (next) sessionStorage.setItem("connection-id", next.id);
+    else sessionStorage.removeItem("connection-id");
+    if (next?.kind === "sqlite") {
+        sessionStorage.setItem("sqlite-path", next.name);
+        localStorage.setItem("last-db-file", next.name);
+    } else {
+        sessionStorage.removeItem("sqlite-path");
+        localStorage.removeItem("last-db-file");
+    }
+    batch(() => {
+        setConnection(next);
+        setTables([]);
+        setCurrentTable(null);
+        setDatabaseSchema(null);
+        setTableSchema(null);
+        setSqliteInternals(null);
+        setSelectedSchemaObject(null);
+        setMetadataError(null);
+        setQueryHistory([]);
+        setLastExecutionMs(null);
+        setSavedQueries([]);
+        setSavedAllTags([]);
+        setSavedSearch("");
+        setSavedTag("");
+        if (next) restoreTabsForDb(next.name);
+        else {
+            const fresh = defaultTab();
+            _setTabs([fresh]);
+            _setActiveTabId(fresh.id);
+        }
+    });
+};
+
+export const disconnectDatabase = () => {
+    flushPersistedTabs();
+    activate(null);
 };
 
 export const logoutUser = async () => {
-    flushPersistedTabs();
+    disconnectDatabase();
     await api.logout();
     localStorage.removeItem("api_key");
     setApiKey("");
-    setTables([]);
-    setCurrentTable(null);
-    const fresh = defaultTab();
-    _setTabs([fresh]);
-    _setActiveTabId(fresh.id);
-    setDatabaseSchema(null);
-    setTableSchema(null);
-    setSqliteInternals(null);
-    setSelectedSchemaObject(null);
-    setMetadataError(null);
     setIsAuthModalOpen(true);
 };
 
@@ -290,36 +317,56 @@ export const fetchDbFiles = async () => {
     }
 };
 
-export const connectDatabase = async (path: string, create: boolean) => {
-    const oldDb = currentDbPath();
-    if (oldDb && oldDb !== path) {
-        writePersistNow();
-        try {
-            await saveTabsToServerNow(oldDb);
-        } catch {
-            // keep connecting even if tab sync fails
-        }
-    } else {
+// Only the opaque session id survives a reload. Never persist a Redis URL
+// supplied by the user, even when reconnecting to the same server.
+export const connectDatabase = async (target?: api.ConnectionTarget) => {
+    if (isConnecting()) return;
+    setIsConnecting(true);
+    try {
+        const next = target
+            ? await api.connectDb(target, apiKey(), onUnauthorized)
+            : await api.currentConnection(apiKey(), onUnauthorized);
+        if (!apiKey()) return;
         flushPersistedTabs();
+        activate(next);
+        await Promise.all([isSQLite() && fetchTables(), fetchSavedQueries()]);
+    } finally {
+        setIsConnecting(false);
     }
-    const result = await api.connectDb(path, create, apiKey(), onUnauthorized);
-    if (!result.success) throw new Error(`Connect failed (status ${result.status})`);
-    localStorage.setItem("last-db-file", path);
-    setCurrentDbPath(path);
-    setTables([]);
-    setCurrentTable(null);
-    setDatabaseSchema(null);
-    setTableSchema(null);
-    setSqliteInternals(null);
-    setSelectedSchemaObject(null);
-    setMetadataError(null);
-    restoreTabsForDb(path);
-    await Promise.all([fetchTables(), fetchSavedQueries()]);
+};
+
+export const restoreConnection = async () => {
+    // A stale id can only reopen this tab's own SQLite file. Another
+    // window may have since changed the last file in localStorage.
+    const session = api.connectionId();
+    const path = session ? sessionStorage.getItem("sqlite-path") : localStorage.getItem("last-db-file");
+    if (session) {
+        try {
+            await connectDatabase();
+            return;
+        } catch (error: any) {
+            if (error.message === "Unauthorized") return;
+            sessionStorage.removeItem("connection-id");
+            if (!path) pushToast("error", error.message);
+        }
+    }
+    if (path) {
+        try {
+            await connectDatabase({ kind: "sqlite", path });
+        } catch (error: any) {
+            if (error.message === "Unauthorized") return;
+            localStorage.removeItem("last-db-file");
+            pushToast("error", error.message);
+        }
+    }
 };
 
 export const fetchTables = async () => {
+    const source = connection();
+    if (!isSQLite()) return;
     try {
         const next = await api.fetchTables(apiKey(), onUnauthorized);
+        if (source !== connection()) return;
         setTables(next);
         const selected = currentTable();
         const table = selected && next.includes(selected) ? selected : next[0] || null;
@@ -405,7 +452,7 @@ export const fetchSavedTags = async () => {
     }
     try {
         const tags = await api.fetchSavedQueryTags(db, apiKey(), onUnauthorized);
-        setSavedAllTags(tags);
+        if (db === currentDbPath()) setSavedAllTags(tags);
     } catch {
         // Keep page-derived tags as fallback; don't toast on tags-only failure.
     }
@@ -420,7 +467,7 @@ export const fetchSavedQueries = async () => {
     setIsLoadingSavedQueries(true);
     try {
         const queries = await api.fetchSavedQueries(db, apiKey(), { search: savedSearch(), tag: savedTag(), sort: savedSort() }, onUnauthorized);
-        setSavedQueries(queries);
+        if (db === currentDbPath()) setSavedQueries(queries);
     } catch (e: any) {
         if (e?.message !== "Unauthorized") pushToast("error", e?.message || "Failed to fetch saved queries");
         setSavedQueries([]);
@@ -490,7 +537,12 @@ export const closeTab = (id: string) => {
 export const runQuery = async (sqlOverride?: string, pageOverride?: number) => {
     const tab = activeTab();
     const sql = (sqlOverride ?? tab.sql).trim();
-    if (!sql || isQuerying()) return;
+    const source = connection();
+    if (!source || !sql || isQuerying() || isConnecting()) return;
+    const setResult = (result: QueryResult) => {
+        if (connection() !== source) return;
+        setTabs((prev) => prev.map((item) => item.id === tab.id ? { ...item, result } : item));
+    };
     const pageSize = tab.pageSize;
     const page = pageOverride ?? tab.page;
     const offset = (page - 1) * pageSize;
@@ -498,25 +550,28 @@ export const runQuery = async (sqlOverride?: string, pageOverride?: number) => {
     updateActiveTab({ sql, page });
     const startTime = performance.now();
     try {
-        const data = await api.execSql(sql, apiKey(), { limit: pageSize, offset }, onUnauthorized);
+        const data = source.kind === "redis"
+            ? await api.execRedis(sql, apiKey(), onUnauthorized)
+            : await api.execSql(sql, apiKey(), { limit: pageSize, offset }, onUnauthorized);
+        if (source !== connection()) return;
         setLastExecutionMs(data.executionTime ?? performance.now() - startTime);
-        updateActiveTab({ result: data });
+        setResult(data);
         setQueryHistory((prev) => [{ sql, at: Date.now() }, ...prev].slice(0, 50));
+        if (source.kind === "redis") {
+            if (data.refreshKeys) refreshRedisKeys((n) => n + 1);
+            return;
+        }
         const lower = sql.toLowerCase();
         if (/^\s*(create|drop|alter)\s+(table|view|index|trigger)\b/.test(lower)) {
             await fetchTables();
         }
     } catch (error: any) {
-        updateActiveTab({
-            result: {
-                columns: [],
-                rows: [],
-                executionTime: performance.now() - startTime,
-                error: error.message,
-                totalRows: null,
-                limit: pageSize,
-                offset,
-            },
+        if (source !== connection()) return;
+        setResult({
+            columns: [],
+            rows: [],
+            executionTime: performance.now() - startTime,
+            error: error.message,
         });
         pushToast("error", error.message);
     } finally {
@@ -526,10 +581,12 @@ export const runQuery = async (sqlOverride?: string, pageOverride?: number) => {
 
 export const correctSql = async () => {
     const tab = activeTab();
-    if (!tab.sql.trim() || isCorrecting()) return;
+    const source = connection();
+    if (!isSQLite() || !tab.sql.trim() || isCorrecting()) return;
     setIsCorrecting(true);
     try {
         const result = await api.correctSql(tab.sql, currentTable() || "", apiKey(), onUnauthorized);
+        if (source !== connection() || tab.id !== activeTabId()) return;
         if (result.sql) {
             updateActiveTab({ sql: result.sql });
             pushToast("success", "SQL corrected by AI");

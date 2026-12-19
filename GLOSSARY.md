@@ -1,8 +1,14 @@
 # Crablite
 
-Shared domain language for Crablite's SQLite management experience.
+Shared domain language for Crablite's database workspace.
 
 ## Language
+
+**Connection**
+A workspace's active SQLite file or Redis database. A temporary ID selects the live connection. The SQLite path or credential-free Redis address and database number scope saved queries and tabs.
+
+**Key Explorer**
+A Redis key browser using cursor-based scans, optional glob patterns, type information, time to live, and type-specific preview commands.
 
 **Schema Explorer**:
 A read-only inspection experience encompassing Table Schema, Database Schema, and SQLite Internals.
@@ -25,7 +31,7 @@ A table, view, index, or trigger created for the application rather than maintai
 _Avoid_: Internal object
 
 **Saved Query**:
-A named, reusable SQL text scoped to one database file (`db_path`), with optional tags. Navigation-only: loading opens it in the editor, never auto-runs.
+A named SQL statement or Redis command scoped to one database (`db_path`), with optional tags. Navigation-only: loading opens it in the editor, never auto-runs.
 _Avoid_: Global query, shared query, snippet (unscoped)
 
 **Saved Query Tag**:
@@ -33,5 +39,5 @@ One flat, lowercase label in a Saved Query's comma-separated tag list. Tags are 
 _Avoid_: Folder, category, hierarchy, keyword search
 
 **Saved Queries Library**:
-The per-database collection of Saved Queries shown on the Saved Queries page, filtered by name/SQL search and one tag, sorted by recency or name.
+The per-database collection of Saved Queries shown on the Saved Queries page, filtered by name or query text search and one tag, sorted by recency or name.
 _Avoid_: Cross-database library

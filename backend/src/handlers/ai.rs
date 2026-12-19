@@ -1,5 +1,4 @@
 use axum::{
-    extract::State,
     response::IntoResponse,
     Json,
 };
@@ -7,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use reqwest::Client;
 use sqlx::Row;
-use crate::state::AppState;
+use crate::database::SqliteDb;
 
 #[derive(Deserialize)]
 pub struct CorrectRequest {
@@ -22,7 +21,7 @@ pub struct CorrectResponse {
 }
 
 pub async fn correct_sql(
-    State(state): State<AppState>,
+    SqliteDb(pool): SqliteDb,
     Json(payload): Json<CorrectRequest>,
 ) -> impl IntoResponse {
     let api_key = std::env::var("OPENAI_API_KEY");
@@ -36,8 +35,8 @@ pub async fn correct_sql(
         });
     }
 
-    let db = state.db.read().await;
-    let schema = if let Some(pool) = db.as_ref() {
+    let schema = {
+        let pool = &pool;
         let columns: Vec<(String, String, bool, bool)> = sqlx::query_as::<_, (String, String, bool, bool)>(
             "SELECT name, type, notnull = 1, pk = 1 FROM pragma_table_info(?)"
         )
@@ -91,10 +90,7 @@ pub async fn correct_sql(
             schema_str.push_str(&format!("\nSample row: {}\n", sample_str));
         }
         schema_str
-    } else {
-        String::new()
     };
-    drop(db);
 
     let client = Client::new();
     let prompt = format!(

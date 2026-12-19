@@ -1,15 +1,13 @@
 <div align="center">
   <img src="frontend/public/logo.png" width=256></img>
-  <p><strong>crablite - An extremely lightweight SQLite web administration tool</strong></p>
+  <p><strong>Crablite · A database workspace for SQLite and Redis</strong></p>
 </div>
 
 # crablite
 
-An extremely lightweight SQLite web administration tool based on Rust (Axum) and Solid.js.
+Crablite is a lightweight web tool for managing SQLite files and Redis databases. It uses Rust (Axum) and Solid.js.
 
-- 🐳 **Extremely Lightweight**: Docker image is only **~10MB**.
-- ⚡ **High Performance**: Runtime memory usage is only **~1MB**.
-- 🤖 **AI Assistant**: Fixes incorrect SQL and supports natural language to SQL conversion.
+Open **Databases** to choose an engine. Each workspace has its own connection. Editor tabs and saved queries are scoped to the selected database.
 
 ![introduction](introduction.jpg)
 
@@ -17,7 +15,8 @@ An extremely lightweight SQLite web administration tool based on Rust (Axum) and
 
 ## Features
 
-- **Query workspace**: Multi-tab SQL editor (CodeMirror) with table name completion, paginated results, execution time, affected rows, and recent history.
+- **Redis console** — Browse keys by pattern, inspect types and expiration times, preview values, and run individual commands.
+- **SQLite workspace** — Multi-tab SQL editor (CodeMirror) with table name completion, paginated results, execution time, affected rows, and recent history.
 - **AI Fix**: Sends table schema plus a sample row to an OpenAI-compatible API to correct, complete, or generate SQLite SQL.
 - **Schema explorer**: Browse tables, views, indexes, and triggers, inspect per-table columns, foreign keys, indexes, triggers, and copy combined DDL.
 - **SQLite internals**: Curated database, connection, and engine PRAGMAs plus full `sqlite_schema` entries.
@@ -28,7 +27,7 @@ An extremely lightweight SQLite web administration tool based on Rust (Axum) and
 
 ## Tech Stack
 
-- **Backend**: Rust, Axum, SQLx, Tokio
+- **Backend**: Rust, Axum, SQLx, redis-rs, Tokio
 - **Frontend**: Solid.js, Solid Router, Vite, TailwindCSS v4, CodeMirror, Kobalte
 
 ## Usage
@@ -95,6 +94,24 @@ curl -fsSL https://github.com/sutanto1010/crablite/releases/latest/download/upda
 
 Useful flags: `--check-only`, `--version X.Y.Z`, `--no-restart`, `--service NAME` (empty disables `systemd` handling), `--dir DIR`.
 
+### Connecting to a database
+
+For **SQLite**, mount or copy your `.db` files into `DB_DIR`. Choose a file in **Databases → SQLite** or create one there.
+
+For **Redis**, choose **Databases → Redis** and enter a URL that the Crablite server can reach. In Docker, use the Redis service name on the shared network. For example, `redis://cache:6379/0` selects database 0 on the service named `cache`. Use `redis://:password@host:6379/1` for password authentication or `rediss://user:password@host:6380/1` for ACL credentials over TLS. Percent-encode special characters in credentials.
+
+Use the **Keys** search box to scan by pattern such as `user:*`. **Scan more** continues from the returned cursor, including when a page has no matches. Select a key to run a preview for a string, hash, list, set, sorted set, or stream. The console accepts one command per run. Try each line separately.
+
+```text
+SET greeting "hello world" EX 60
+GET greeting
+TTL greeting
+```
+
+The console supports common read and write commands against a standalone Redis server. It excludes server administration, scripts, transactions, blocking commands, and subscriptions. To change databases, reconnect with a different database number. The server needs permission to run `PING` for connection checks and `SCAN`, `TYPE`, and `TTL` for key browsing.
+
+Only the connection ID is kept in browser session storage for Redis. The server keeps up to 32 active workspace connections in memory and evicts the least recently used one when full. Re-enter the URL after a server restart or eviction. The submitted credentials are excluded from the database name. Editor contents, including command arguments, are saved in browser storage and Crablite's SQLite metadata database. Keep secrets out of the editor.
+
 ### Configuration
 
 **DB files**: Database files are scanned recursively under `DB_DIR` (default: `db`, which is `/app/db` in Docker). Subdirectory paths (e.g., `rust/sqlite.db`) are supported for Docker volume mounts like `./rust/data/db:/app/db/rust`. The metadata database `.crablite_metadata.db` is created in the same directory and hidden from listings.
@@ -124,7 +141,11 @@ All endpoints except `GET /api/health` and `GET /api/auth/config` require either
 
 - `GET /api/health` - health check with binary version.
 - `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/config` - session auth and Turnstile config.
-- `GET /api/db-files`, `POST /api/connect`, `PUT /api/db-files/{path}`, `DELETE /api/db-files/{path}`, `POST /api/db-files/rename` - database file management.
+- `POST /api/connect` accepts `{"kind":"sqlite","path":"app.db","create":true}` or `{"kind":"redis","url":"redis://cache:6379/0"}`. Send the returned `id` in `x-connection-id` with database requests. Older SQLite clients can still send a path without `kind` to use the shared default connection.
+- `GET /api/connection` returns the workspace connection's `id`, `kind`, and `name`. `DELETE /api/connection` disconnects it.
+- `POST /api/redis/keys` accepts `{"pattern":"user:*","cursor":"0"}` and returns keys and the next cursor as a string. Cursor `"0"` in a reply marks the end.
+- `POST /api/redis/command` accepts `{"command":"GET greeting"}` and returns `reply`, `execution_time` in milliseconds and `refresh_keys`. Binary data outside UTF-8 is returned as a hex object.
+- `GET /api/db-files`, `PUT /api/db-files/{path}`, `DELETE /api/db-files/{path}`, `POST /api/db-files/rename` - database file management.
 - `GET /api/tables`, `GET /api/schema`, `GET /api/schema/table?name=...`, `GET /api/internals` - metadata for the connected database.
 - `POST /api/query` - execute SQL; `SELECT`/`PRAGMA`/`EXPLAIN`/`WITH`/`RETURNING` queries are paginated (`limit` defaults to 100, max 1000) with `total_rows`.
 - `POST /api/correct` - AI SQL correction (`{ sql, table }`).
@@ -154,6 +175,10 @@ cargo run
 ```
 
 The backend service runs at `http://localhost:3000`.
+
+### Tests
+
+Run `cargo test` in `backend/` and `pnpm exec tsc --noEmit` in `frontend/`. To exercise a disposable Redis instance, run `CRABLITE_TEST_REDIS_URL=redis://localhost:6379/0 cargo test -- --include-ignored`. The Redis integration test writes a randomly named key with a 60-second expiry and deletes it.
 
 ### 3. Build for Release
 

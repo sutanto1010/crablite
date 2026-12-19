@@ -1,13 +1,13 @@
 use axum::{
     Json,
-    extract::{Query, State},
+    extract::Query,
     http::StatusCode,
     response::IntoResponse,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{Column, Row, SqliteConnection, SqlitePool};
 
-use crate::state::AppState;
+use crate::database::SqliteDb;
 
 #[derive(Serialize)]
 pub struct SchemaObject {
@@ -331,12 +331,7 @@ async fn load_schema_entries(
         .collect()
 }
 
-pub async fn get_database_schema(State(state): State<AppState>) -> impl IntoResponse {
-    let pool = state.db.read().await.clone();
-    let Some(pool) = pool else {
-        return (StatusCode::BAD_REQUEST, "No database connected").into_response();
-    };
-
+pub async fn get_database_schema(SqliteDb(pool): SqliteDb) -> impl IntoResponse {
     match load_schema_objects(&pool).await {
         Ok(objects) => {
             let ddl = combined_ddl(&objects);
@@ -354,14 +349,9 @@ pub async fn get_database_schema(State(state): State<AppState>) -> impl IntoResp
 }
 
 pub async fn get_table_schema(
-    State(state): State<AppState>,
+    SqliteDb(pool): SqliteDb,
     Query(query): Query<TableSchemaQuery>,
 ) -> impl IntoResponse {
-    let pool = state.db.read().await.clone();
-    let Some(pool) = pool else {
-        return (StatusCode::BAD_REQUEST, "No database connected").into_response();
-    };
-
     match load_table_schema(&pool, &query.name).await {
         Ok(Some(schema)) => Json(schema).into_response(),
         Ok(None) => (StatusCode::NOT_FOUND, "Table not found").into_response(),
@@ -376,12 +366,7 @@ pub async fn get_table_schema(
     }
 }
 
-pub async fn get_sqlite_internals(State(state): State<AppState>) -> impl IntoResponse {
-    let pool = state.db.read().await.clone();
-    let Some(pool) = pool else {
-        return (StatusCode::BAD_REQUEST, "No database connected").into_response();
-    };
-
+pub async fn get_sqlite_internals(SqliteDb(pool): SqliteDb) -> impl IntoResponse {
     let result = async {
         let mut connection = pool.acquire().await?;
         let database = read_pragma_group(
@@ -463,7 +448,7 @@ mod tests {
         );
     }
 
-    async fn connected_state() -> AppState {
+    async fn connected_state() -> SqliteDb {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
@@ -485,7 +470,7 @@ mod tests {
         for statement in statements {
             sqlx::query(statement).execute(&pool).await.unwrap();
         }
-        AppState::for_test(pool)
+        SqliteDb(pool)
     }
 
     async fn response_json(response: axum::response::Response) -> serde_json::Value {
@@ -498,7 +483,7 @@ mod tests {
 
     #[tokio::test]
     async fn database_schema_endpoint_returns_user_objects_and_combined_ddl() {
-        let response = get_database_schema(State(connected_state().await))
+        let response = get_database_schema(connected_state().await)
             .await
             .into_response();
         let body = response_json(response).await;
@@ -530,7 +515,7 @@ mod tests {
     async fn table_schema_endpoint_returns_details_for_quoted_table_name() {
         let state = connected_state().await;
         let response = get_table_schema(
-            State(state.clone()),
+            state.clone(),
             Query(TableSchemaQuery {
                 name: "order\"details".to_string(),
             }),
@@ -560,7 +545,7 @@ mod tests {
         );
 
         let missing = get_table_schema(
-            State(state),
+            state,
             Query(TableSchemaQuery {
                 name: "missing".to_string(),
             }),
@@ -572,7 +557,7 @@ mod tests {
 
     #[tokio::test]
     async fn internals_endpoint_returns_pragmas_engine_and_internal_objects() {
-        let response = get_sqlite_internals(State(connected_state().await))
+        let response = get_sqlite_internals(connected_state().await)
             .await
             .into_response();
         let body = response_json(response).await;

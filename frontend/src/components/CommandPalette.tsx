@@ -1,7 +1,7 @@
 import { Component, For, Show, createSignal, createMemo, createEffect } from "solid-js";
 import { Portal } from "solid-js/web";
 import { useNavigate } from "@solidjs/router";
-import { paletteOpen, setPaletteOpen, tables, openTablePreview, runQuery, addTab, setIsSaveModalOpen, currentTable } from "../lib/store";
+import { paletteOpen, setPaletteOpen, tables, openTablePreview, runQuery, addTab, setIsSaveModalOpen, isRedis, isSQLite, connection } from "../lib/store";
 import Icon from "./Icon";
 
 const CommandPalette: Component = () => {
@@ -11,22 +11,25 @@ const CommandPalette: Component = () => {
   let inputRef: HTMLInputElement | undefined;
 
   const actions = () => [
-    { kind: "Go to Query", hint: "/", run: () => navigate("/") },
+    { kind: isRedis() ? "Go to Redis console" : "Go to Query", hint: "/", run: () => navigate("/") },
     { kind: "Go to Schema", hint: "/schema", run: () => navigate("/schema") },
     { kind: "Go to Internals", hint: "/internals", run: () => navigate("/internals") },
     { kind: "Go to Saved Queries", hint: "/saved", run: () => navigate("/saved") },
     { kind: "Go to Databases", hint: "/databases", run: () => navigate("/databases") },
-    { kind: "Run query", hint: "Ctrl+Enter", run: () => runQuery() },
+    { kind: isRedis() ? "Run command" : "Run query", hint: "Ctrl+Enter", run: () => runQuery() },
     { kind: "New tab", hint: "", run: () => addTab() },
     { kind: "Save query", hint: "Ctrl+S", run: () => setIsSaveModalOpen(true) },
-  ];
+  ].filter((action) => {
+    if (!connection()) return action.hint === "/databases";
+    return isSQLite() || !["/schema", "/internals"].includes(action.hint);
+  });
 
   const items = createMemo(() => {
     const q = query().trim().toLowerCase();
     const tableItems = tables()
       .filter((t) => !q || t.toLowerCase().includes(q))
       .slice(0, 8)
-      .map((t) => ({ label: `Open table ${t}`, group: "Tables", run: () => openTablePreview(t) }));
+      .map((t) => ({ label: `Open table ${t}`, group: "Tables", run: () => { navigate("/"); void openTablePreview(t); } }));
     const actionItems = actions()
       .filter((a) => !q || a.kind.toLowerCase().includes(q))
       .map((a) => ({ label: a.kind, group: `Actions · ${a.hint}`, run: a.run }));
@@ -55,7 +58,6 @@ const CommandPalette: Component = () => {
       e.preventDefault();
       items()[index()]?.run();
       close();
-      if (currentTable()) navigate("/");
     }
   };
 
@@ -69,13 +71,13 @@ const CommandPalette: Component = () => {
               <input
                 ref={inputRef}
                 class="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-                placeholder="Type a table, action, or route…"
+                placeholder={isSQLite() ? "Type a table, action, or route…" : "Type an action or route…"}
                 value={query()}
                 onInput={(e) => {
                   setQuery(e.currentTarget.value);
                   setIndex(0);
                 }}
-                aria-label="Search tables and actions"
+                aria-label="Search actions"
               />
               <span class="kbd">esc</span>
             </div>

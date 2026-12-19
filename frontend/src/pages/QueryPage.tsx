@@ -1,7 +1,11 @@
 import { Component, For, Show, createSignal, onCleanup } from "solid-js";
-import SqlEditor from "../components/SqlEditor";
+import QueryEditor from "../components/QueryEditor";
+import RedisResult from "../components/RedisResult";
+import RedisExplorer from "../components/RedisExplorer";
 import DataGrid from "../components/DataGrid";
 import {
+  isRedis,
+  wideLayout,
   tabs,
   activeTabId,
   setActiveTabId,
@@ -82,7 +86,9 @@ const QueryPage: Component = () => {
         </button>
         <div class="ml-auto hidden items-center gap-2 lg:flex">
           <span class="text-xs text-muted-foreground">
-            Table: <span class="font-mono text-foreground">{currentTable() ?? "—"}</span>
+            <Show when={!isRedis()} fallback="Redis · One command per run">
+              Table: <span class="font-mono text-foreground">{currentTable() ?? "—"}</span>
+            </Show>
           </span>
         </div>
       </div>
@@ -106,10 +112,12 @@ const QueryPage: Component = () => {
           {isQuerying() ? "Running…" : "Run"}
           <span class="kbd ml-1 hidden sm:inline-flex">Ctrl+↵</span>
         </button>
-        <button type="button" class="btn btn-outline btn-sm" onClick={() => correctSql()} disabled={isCorrecting() || !activeTab().sql.trim()} title="Fix SQL with AI">
-          <Icon name="smart_toy" class="size-4" />
-          {isCorrecting() ? "Fixing…" : "AI Fix"}
-        </button>
+        <Show when={!isRedis()}>
+          <button type="button" class="btn btn-outline btn-sm" onClick={() => correctSql()} disabled={isCorrecting() || !activeTab().sql.trim()} title="Fix SQL with AI">
+            <Icon name="smart_toy" class="size-4" />
+            {isCorrecting() ? "Fixing…" : "AI Fix"}
+          </button>
+        </Show>
         <button type="button" class="btn btn-outline btn-sm" onClick={() => setIsSaveModalOpen(true)} disabled={!activeTab().sql.trim()}>
           <Icon name="save" class="size-4" />
           Save
@@ -129,9 +137,17 @@ const QueryPage: Component = () => {
         </button>
       </div>
 
-      <SqlEditor value={activeTab().sql} onChange={(sql) => updateActiveTab({ sql })} onRun={() => runQuery()} onSave={() => setIsSaveModalOpen(true)} tables={tables()} />
+      <QueryEditor value={activeTab().sql} onChange={(sql) => updateActiveTab({ sql })} onRun={() => runQuery()} onSave={() => setIsSaveModalOpen(true)} />
 
-      <DataGrid />
+      <Show when={isRedis()} fallback={<DataGrid />}>
+        <Show when={!wideLayout()}>
+          <details class="card max-h-56 overflow-auto p-3">
+            <summary class="cursor-pointer text-sm">Browse keys</summary>
+            <RedisExplorer />
+          </details>
+        </Show>
+        <RedisResult />
+      </Show>
 
       <Show when={queryHistory().length > 0}>
         <details class="card p-3">
@@ -148,7 +164,7 @@ const QueryPage: Component = () => {
                     class="sidebar-item font-mono text-xs"
                     onClick={() => {
                       updateActiveTab({ sql: entry.sql, page: 1 });
-                      runQuery(entry.sql, 1);
+                      if (!isRedis()) runQuery(entry.sql, 1);
                     }}
                     title={entry.sql}
                   >

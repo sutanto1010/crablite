@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use tokio::sync::RwLock;
+use tokio::sync::Mutex;
 use sqlx::SqlitePool;
 
 #[derive(Clone)]
 pub struct AppState {
-    pub db: Arc<RwLock<Option<SqlitePool>>>,
+    pub connections: Arc<Mutex<crate::database::Connections>>,
     pub metadata_db: SqlitePool,
     pub db_dir: PathBuf,
     pub api_key: String,
@@ -19,7 +19,7 @@ impl AppState {
     #[cfg(test)]
     pub fn for_test(pool: SqlitePool) -> Self {
         Self {
-            db: Arc::new(RwLock::new(Some(pool.clone()))),
+            connections: Default::default(),
             metadata_db: pool,
             db_dir: PathBuf::new(),
             api_key: "test-api-key".to_string(),

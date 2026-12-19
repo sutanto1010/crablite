@@ -1,5 +1,5 @@
 import { Component, createSignal, createEffect, onCleanup, Show } from "solid-js";
-import { isAuthModalOpen, setIsAuthModalOpen, setApiKey, apiKey, theme, fetchTables, fetchSavedQueries, fetchDbFiles, pushToast } from "../lib/store";
+import { isAuthModalOpen, setIsAuthModalOpen, setApiKey, apiKey, theme, restoreConnection, pushToast } from "../lib/store";
 import { fetchAuthConfig, login, AuthConfig } from "../lib/api";
 import Icon from "./Icon";
 import Dialog from "./Dialog";
@@ -130,7 +130,7 @@ const AuthModal: Component = () => {
         setApiKey(key);
         localStorage.setItem("api_key", key);
         setIsAuthModalOpen(false);
-        await Promise.all([fetchTables(), fetchSavedQueries(), fetchDbFiles()]);
+        await restoreConnection();
         pushToast("success", "Authenticated");
       } else {
         setErrorMessage(res.error || "Authentication failed");
@@ -160,7 +160,7 @@ const AuthModal: Component = () => {
         </>
       }
     >
-      <p class="mb-4 text-sm text-muted-foreground">Enter your API key to access this database.</p>
+      <p class="mb-4 text-sm text-muted-foreground">Enter your API key to access your databases.</p>
       <input
         type="password"
         placeholder="API Key"

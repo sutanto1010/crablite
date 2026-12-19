@@ -7,14 +7,30 @@ use axum::{
 use serde::Deserialize;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
+use crate::database::{Database, SqliteDb};
 use crate::state::AppState;
 use std::path::Path;
 
 #[derive(Deserialize)]
-pub struct ConnectRequest {
-    pub path: String,
+#[serde(untagged)]
+pub enum ConnectRequest {
+    Typed(Target),
+    Legacy(FileTarget),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Target {
+    Sqlite(FileTarget),
+    Redis { url: String },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileTarget {
+    path: String,
     #[serde(default)]
-    pub create: bool,
+    create: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -86,15 +102,20 @@ fn chrono_timestamp(t: std::time::SystemTime) -> Option<String> {
         .map(|d| d.as_secs().to_string())
 }
 
-fn resolve_db_path(db_dir: &Path, raw: &str) -> Result<std::path::PathBuf, (StatusCode, &'static str)> {
+fn resolve_sqlite_path(db_dir: &Path, raw: &str) -> Result<std::path::PathBuf, (StatusCode, &'static str)> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.contains("..") {
+    if trimmed.is_empty() || trimmed.contains("..") || trimmed.contains("://") || !Path::new(trimmed).is_relative() {
         return Err((StatusCode::BAD_REQUEST, "Invalid path: directory traversal not allowed"));
     }
-    if !trimmed.ends_with(".db") {
+    Ok(db_dir.join(trimmed))
+}
+
+fn resolve_db_path(db_dir: &Path, raw: &str) -> Result<std::path::PathBuf, (StatusCode, &'static str)> {
+    let path = resolve_sqlite_path(db_dir, raw)?;
+    if !raw.trim().ends_with(".db") {
         return Err((StatusCode::BAD_REQUEST, "Only .db files are supported"));
     }
-    Ok(db_dir.join(trimmed))
+    Ok(path)
 }
 
 pub async fn replace_db_file(
@@ -196,72 +217,66 @@ pub async fn rename_db_file(
     }
 }
 
+async fn open_sqlite(
+    db_dir: &Path,
+    file: &FileTarget,
+) -> Result<SqlitePool, (StatusCode, String)> {
+    let path = resolve_sqlite_path(db_dir, &file.path).map_err(|(status, msg)| (status, msg.into()))?;
+    if file.create {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|_| {
+                (StatusCode::INTERNAL_SERVER_ERROR, "Failed to create database directory".into())
+            })?;
+        }
+    } else if !path.exists() {
+        return Err((StatusCode::NOT_FOUND, "Database file not found".into()));
+    }
+
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(file.create)
+        .journal_mode(SqliteJournalMode::Wal)
+        .busy_timeout(std::time::Duration::from_secs(30));
+    let pool = SqlitePool::connect_with(options).await.map_err(|error| {
+        (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to connect: {error}"))
+    })?;
+    if let Err(error) = verify_wal_mode(&pool).await {
+        tracing::warn!("WAL mode verification failed: {error}");
+    }
+    Ok(pool)
+}
+
 pub async fn connect_db(
     State(state): State<AppState>,
     Json(payload): Json<ConnectRequest>,
-) -> impl IntoResponse {
-    // Security check: allow subdirectory paths, only block directory traversal
-    if payload.path.contains("..") {
-         return (StatusCode::BAD_REQUEST, "Invalid path: directory traversal not allowed").into_response();
-    }
-
-    let db_dir = &state.db_dir;
-    if !db_dir.exists() {
-         if let Err(e) = std::fs::create_dir_all(db_dir) {
-             tracing::error!("Failed to create db directory: {}", e);
-             return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to create db directory").into_response();
+) -> Result<axum::response::Response, (StatusCode, String)> {
+    let (name, db) = match payload {
+        ConnectRequest::Typed(Target::Redis { url }) => {
+            let (name, connection) = super::redis::connect(&url).await?;
+            (name, Database::Redis(connection))
         }
-    }
-
-    let full_path = db_dir.join(&payload.path);
-
-    if !full_path.exists() && !payload.create {
-        return (StatusCode::NOT_FOUND, "Database file not found").into_response();
-    }
-    
-    let options = SqliteConnectOptions::new()
-        .filename(&full_path)
-        .create_if_missing(payload.create)
-        .journal_mode(SqliteJournalMode::Wal)
-        // 关键：设置并发访问超时，防止多进程竞争导致数据库损坏
-        .busy_timeout(std::time::Duration::from_secs(30));
-    
-    match SqlitePool::connect_with(options).await {
-        Ok(pool) => {
-            // Optional: Verify WAL mode
-            if let Err(e) = verify_wal_mode(&pool).await {
-                tracing::warn!("WAL mode verification failed: {}", e);
-            }
-            
-            let mut db = state.db.write().await;
-            *db = Some(pool);
-            tracing::info!("Connected to database: {:?}", full_path);
-            (StatusCode::OK, "Connected").into_response()
+        ConnectRequest::Typed(Target::Sqlite(file)) => {
+            let pool = open_sqlite(&state.db_dir, &file).await?;
+            (file.path.trim().to_owned(), Database::Sqlite(pool))
         }
-        Err(e) => {
-            tracing::error!("Failed to connect: {}", e);
-            (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to connect: {}", e)).into_response()
+        ConnectRequest::Legacy(file) => {
+            let pool = open_sqlite(&state.db_dir, &file).await?;
+            state.connections.lock().await.legacy = Some(pool);
+            return Ok("Connected".into_response());
         }
-    }
+    };
+    let info = state.connections.lock().await.insert(name, db);
+    Ok(Json(info).into_response())
 }
 
-pub async fn list_tables(State(state): State<AppState>) -> impl IntoResponse {
-    let db = state.db.read().await;
-
-    if let Some(pool) = db.as_ref() {
-        let query = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
-        match sqlx::query_scalar::<_, String>(query)
-            .fetch_all(pool)
-            .await 
-        {
-            Ok(tables) => Json(tables).into_response(),
-            Err(e) => {
-                tracing::error!("Failed to fetch tables: {}", e);
-                (StatusCode::INTERNAL_SERVER_ERROR, "Failed to fetch tables").into_response()
-            }
+pub async fn list_tables(SqliteDb(pool): SqliteDb) -> impl IntoResponse {
+    let query = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
+    match sqlx::query_scalar::<_, String>(query).fetch_all(&pool).await {
+        Ok(tables) => Json(tables).into_response(),
+        Err(e) => {
+            tracing::error!("Failed to fetch tables: {}", e);
+            (StatusCode::INTERNAL_SERVER_ERROR, "Failed to fetch tables").into_response()
         }
-    } else {
-        (StatusCode::BAD_REQUEST, "No database connected").into_response()
     }
 }
 

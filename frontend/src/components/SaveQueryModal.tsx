@@ -25,7 +25,7 @@ const SaveQueryModal: Component = () => {
     }
     const sql = activeTab().sql.trim();
     if (!sql) {
-      setErrorMsg("Query SQL cannot be empty.");
+      setErrorMsg("Query cannot be empty.");
       return;
     }
     setIsSaving(true);
@@ -72,7 +72,7 @@ const SaveQueryModal: Component = () => {
           <input id="save-query-tags" type="text" class="input input-mono w-full" placeholder="reports, users" value={tags()} onInput={(e) => setTags(e.currentTarget.value)} />
         </div>
         <div>
-          <span class="mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted-foreground">SQL Preview</span>
+          <span class="mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted-foreground">Preview</span>
           <div class="max-h-28 overflow-y-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2.5 font-mono text-xs text-muted-foreground">
             {activeTab().sql || "-- (empty query)"}
           </div>

@@ -1,19 +1,20 @@
 import { Component, For, Show } from "solid-js";
 import { A } from "@solidjs/router";
-import { tables, currentTable, openTablePreview, currentDbPath, setPaletteOpen } from "../lib/store";
+import { isRedis, tables, currentTable, openTablePreview, setPaletteOpen } from "../lib/store";
+import RedisExplorer from "./RedisExplorer";
 import Icon from "./Icon";
 
 const ExplorerSidebar: Component = () => {
   return (
     <aside aria-label="Explorer" class="hidden w-64 shrink-0 flex-col gap-4 overflow-y-auto border-r border-border bg-card p-3 md:flex">
-      <div class="flex items-center justify-between">
-        <h2 class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Explorer</h2>
-        <button type="button" class="btn btn-ghost btn-sm btn-icon" onClick={() => setPaletteOpen(true)} title="Jump to table or action (Ctrl+K)" aria-label="Open command palette">
-          <Icon name="search" class="size-4" />
-        </button>
-      </div>
+      <Show when={!isRedis()} fallback={<RedisExplorer />}>
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Explorer</h2>
+          <button type="button" class="btn btn-ghost btn-sm btn-icon" onClick={() => setPaletteOpen(true)} title="Jump to table or action (Ctrl+K)" aria-label="Open command palette">
+            <Icon name="search" class="size-4" />
+          </button>
+        </div>
 
-      <Show when={currentDbPath()} fallback={<p class="rounded-md bg-muted p-3 text-xs text-muted-foreground">Connect a database to browse tables.</p>}>
         <section aria-label="Tables">
           <div class="mb-1.5 flex items-center justify-between">
             <h3 class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Tables ({tables().length})</h3>
@@ -37,7 +38,6 @@ const ExplorerSidebar: Component = () => {
           </Show>
         </section>
       </Show>
-
       <section aria-label="Shortcuts" class="mt-auto rounded-md bg-muted p-3 text-xs text-muted-foreground">
         <div class="mb-1 font-semibold uppercase tracking-wider">Shortcuts</div>
         <ul class="space-y-1">

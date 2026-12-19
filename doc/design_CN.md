@@ -4,12 +4,7 @@
 
 ## 1. 项目概述
 
-本项目旨在构建一个基于 Rust + SolidJS 的 SQLite 数据库管理工具，追求极致的简洁与轻量。用户可以通过浏览器直接管理本地的 SQLite 数据库文件，执行 SQL 查询，查看和编辑数据。
-
-**核心目标**:
-- **轻量级**: 单二进制文件分发，启动即用。Docker 镜像仅 **~6.5MB**。
-- **高性能**: 运行时内存占用仅 **~700KB**。能够流畅处理大量数据的展示。
-- **简洁易用**: UI 设计基于 "Less is More" 原则，专注于核心 SQL 操作。
+Crablite 基于 Rust 和 SolidJS，通过浏览器管理 SQLite 文件和 Redis 数据库。两种数据库共用连接管理、编辑器标签页和已保存的查询。SQLite 提供表格与结构浏览，Redis 提供键浏览与命令执行。
 
 ## 2. 技术栈架构 (方案 A)
 
@@ -33,6 +28,7 @@
 graph TD
     User[用户浏览器] <--> |HTTP/WebSocket| Backend[Rust Axum Server]
     Backend <--> |SQLx| SQLite[SQLite DB File]
+    Backend <--> |redis-rs| Redis[Redis]
     Backend --> |Serve| Static[前端静态资源 - SolidJS构建产物]
 ```
 
@@ -43,11 +39,13 @@ crablite/
 │   ├── Cargo.toml
 │   └── src/
 │       ├── main.rs     # 入口与路由
+│       ├── database.rs
 │       ├── state.rs    # 全局状态
 │       └── handlers/   # API 处理器
 │           ├── mod.rs
 │           ├── connection.rs
 │           ├── query.rs
+│           ├── redis.rs
 │           └── health.rs
 ├── frontend/           # 前端源码 (SolidJS)
 │   ├── package.json
@@ -62,12 +60,9 @@ crablite/
 ## 4. 核心功能模块与 API 设计
 
 ### 4.1 连接管理
-管理 SQLite 数据库连接。
-- **API**:
-  - `POST /api/connect`: 连接到本地 SQLite 文件。
-    - **Request**: `{ "path": "test.db", "create": true }`
-  - `GET /api/db-files`: 列出 `DB_DIR` 目录下的可用数据库文件（默认为 `./db`）。
-  - `GET /api/health`: 健康检查。
+通过 `POST /api/connect` 提交 `{"kind":"sqlite","path":"app.db"}` 或 `{"kind":"redis","url":"redis://cache:6379/0"}`。客户端使用 `x-connection-id` 请求头指定连接。`GET /api/connection` 返回连接信息，`DELETE /api/connection` 断开连接。原有仅提交路径的 SQLite 客户端继续使用独立的默认连接。
+
+Redis 通过 `POST /api/redis/keys` 按游标扫描键，并批量读取类型与过期时间。`POST /api/redis/command` 每次执行一条命令。连接名称不含用户名和密码。
 
 ### 4.2 数据库元数据
 通过只读的 Schema Explorer 展示数据库结构。

@@ -90,7 +90,7 @@ const SavedPage: Component = () => {
   const copySql = async (query: string) => {
     try {
       await navigator.clipboard.writeText(query);
-      pushToast("success", "SQL copied to clipboard");
+      pushToast("success", "Query copied to clipboard");
     } catch {
       pushToast("error", "Copy failed");
     }
@@ -118,7 +118,7 @@ const SavedPage: Component = () => {
       return;
     }
     if (!editSql().trim()) {
-      pushToast("error", "SQL cannot be empty");
+      pushToast("error", "Query cannot be empty");
       return;
     }
     try {
@@ -146,7 +146,7 @@ const SavedPage: Component = () => {
         <div>
           <h1 class="text-lg font-semibold tracking-tight">Saved Queries</h1>
           <p class="text-sm text-muted-foreground">
-            Library for <span class="font-mono text-foreground">{currentDbPath() || "no database"}</span>. Search and tag your reusable SQL.
+            Library for <span class="font-mono text-foreground">{currentDbPath() || "no database"}</span>. Search and tag your reusable queries.
           </p>
           <Show when={!isLoadingSavedQueries()}>
             <p class="mt-0.5 text-xs text-muted-foreground" role="status">
@@ -159,7 +159,7 @@ const SavedPage: Component = () => {
         <div class="ml-auto flex flex-wrap items-center gap-2">
           <input
             class="input h-9 w-48"
-            placeholder="Search name or SQL…"
+            placeholder="Search name or query…"
             value={savedSearch()}
             onInput={(e) => {
               setSavedSearch(e.currentTarget.value);
@@ -260,7 +260,7 @@ const SavedPage: Component = () => {
                   <button type="button" class="btn btn-ghost btn-sm btn-icon shrink-0" onClick={() => openInEditor(item.query)} title="Open in new editor tab" aria-label={`Open ${item.name} in editor`}>
                     <Icon name="terminal" class="size-4" />
                   </button>
-                  <button type="button" class="btn btn-ghost btn-sm btn-icon shrink-0" onClick={() => copySql(item.query)} title="Copy SQL" aria-label={`Copy ${item.name} SQL`}>
+                  <button type="button" class="btn btn-ghost btn-sm btn-icon shrink-0" onClick={() => copySql(item.query)} title="Copy query" aria-label={`Copy ${item.name} query`}>
                     <Icon name="content_copy" class="size-4" />
                   </button>
                 </div>
@@ -274,7 +274,7 @@ const SavedPage: Component = () => {
                     class="input input-mono mb-2 min-h-24 w-full flex-1 whitespace-pre-wrap font-mono text-xs"
                     value={editSql()}
                     onInput={(e) => setEditSql(e.currentTarget.value)}
-                    aria-label="Edit SQL"
+                    aria-label="Edit query"
                     rows={4}
                   />
                 </Show>

@@ -5,6 +5,7 @@ pub mod health;
 pub mod metadata;
 pub mod open_tabs;
 pub mod query;
+pub mod redis;
 pub mod saved_queries;
 
 pub use ai::correct_sql;

@@ -4,6 +4,8 @@ export interface QueryResult {
     rows: any[][];
     executionTime?: number;
     affectedRows?: number;
+    reply?: unknown;
+    refreshKeys?: boolean;
     error?: string;
     totalRows?: number | null;
     limit?: number | null;
@@ -119,7 +121,20 @@ export const logout = async (): Promise<void> => {
     }
 };
 
+export type ConnectionTarget =
+    | { kind: "sqlite"; path: string; create?: boolean }
+    | { kind: "redis"; url: string };
+
+export interface Connection {
+    id: string;
+    kind: ConnectionTarget["kind"];
+    name: string;
+}
+
+export const connectionId = () => sessionStorage.getItem("connection-id");
+
 const getHeaders = (apiKey: string) => ({
+    "x-connection-id": connectionId() || "disconnected",
     "Content-Type": "application/json",
     ...(apiKey ? { "x-api-key": apiKey } : {}),
 });
@@ -168,8 +183,8 @@ export const execSql = async (sql: string, apiKey: string, page?: QueryPage, onU
         body: JSON.stringify({ sql, limit: page?.limit, offset: page?.offset }),
     });
     await handleResponse(response, onUnauthorized);
+    if (!response.ok) throw new Error(await response.text());
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Failed to execute query");
     return {
         columns: data.columns || [],
         columnTypes: data.column_types || [],
@@ -231,18 +246,41 @@ export const getHealth = async (): Promise<HealthResult> => {
     return await res.json();
 };
 
-export const connectDb = async (path: string, create: boolean, apiKey: string, onUnauthorized?: () => void): Promise<{ success: boolean; status: number }> => {
-    const res = await fetch("./api/connect", {
-        method: "POST",
+const request = async <T>(path: string, apiKey: string, onUnauthorized: () => void, body?: unknown): Promise<T> => {
+    const res = await fetch(`./api/${path}`, {
+        method: body === undefined ? "GET" : "POST",
         headers: getHeaders(apiKey),
         credentials: "same-origin",
-        body: JSON.stringify({ path, create }),
+        body: JSON.stringify(body),
     });
-    if (res.status === 401) {
-        if (onUnauthorized) onUnauthorized();
-        return { success: false, status: 401 };
-    }
-    return { success: res.ok, status: res.status };
+    await handleResponse(res, onUnauthorized);
+    if (!res.ok) throw new Error(await res.text());
+    return res.json();
+};
+
+export const connectDb = (target: ConnectionTarget, apiKey: string, onUnauthorized: () => void) =>
+    request<Connection>("connect", apiKey, onUnauthorized, target);
+
+export const currentConnection = (apiKey: string, onUnauthorized: () => void) =>
+    request<Connection>("connection", apiKey, onUnauthorized);
+
+export const disconnect = async (apiKey: string) => {
+    await fetch("./api/connection", { method: "DELETE", headers: getHeaders(apiKey), credentials: "same-origin" });
+};
+
+export interface RedisKey {
+    name: string;
+    kind: string;
+    ttl: number;
+    preview: string;
+}
+
+export const scanKeys = (pattern: string, cursor: string, apiKey: string, onUnauthorized: () => void) =>
+    request<{ cursor: string; keys: RedisKey[] }>("redis/keys", apiKey, onUnauthorized, { pattern, cursor });
+
+export const execRedis = async (command: string, apiKey: string, onUnauthorized: () => void): Promise<QueryResult> => {
+    const data = await request<{ reply: unknown; execution_time: number; refresh_keys: boolean }>("redis/command", apiKey, onUnauthorized, { command });
+    return { columns: [], rows: [], reply: data.reply, executionTime: data.execution_time, refreshKeys: data.refresh_keys };
 };
 
 export const renameDbFile = async (from: string, to: string, apiKey: string, onUnauthorized?: () => void): Promise<void> => {

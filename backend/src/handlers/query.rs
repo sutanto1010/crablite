@@ -1,5 +1,4 @@
 use axum::{
-    extract::State,
     response::IntoResponse,
     Json,
 };
@@ -7,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{Column, Row, TypeInfo};
 use sqlx::sqlite::SqliteRow;
-use crate::state::AppState;
+use crate::database::SqliteDb;
 
 #[derive(Deserialize)]
 pub struct QueryRequest {
@@ -119,31 +118,10 @@ fn serialize_row(row: &SqliteRow) -> Vec<Value> {
 }
 
 pub async fn execute_query(
-    State(state): State<AppState>,
+    SqliteDb(pool): SqliteDb,
     Json(payload): Json<QueryRequest>,
 ) -> impl IntoResponse {
-    tracing::info!("Executing query: {}", payload.sql);
-
-    let empty_page = |total_rows: Option<i64>, limit: Option<i64>, offset: Option<i64>| QueryResponse {
-        columns: vec![],
-        column_types: vec![],
-        rows: vec![],
-        affected_rows: None,
-        execution_time: 0.0,
-        error: Some("Database not connected".to_string()),
-        total_rows,
-        limit,
-        offset,
-    };
-
-    let db = state.db.read().await;
-    let pool = match &*db {
-        Some(pool) => pool,
-        None => {
-            return Json(empty_page(None, None, None));
-        }
-    };
-
+    let pool = &pool;
     let start = std::time::Instant::now();
     let sql_upper = payload.sql.trim().to_uppercase();
     let return_rows = sql_upper.starts_with("SELECT") 
