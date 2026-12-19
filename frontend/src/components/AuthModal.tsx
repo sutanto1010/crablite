@@ -1,5 +1,5 @@
 import { Component, createSignal, createEffect, onCleanup, Show } from "solid-js";
-import { isAuthModalOpen, setIsAuthModalOpen, setApiKey, apiKey, theme, restoreConnection, pushToast } from "../lib/store";
+import { isAuthModalOpen, setIsAuthModalOpen, setApiKey, apiKey, theme, restoreConnection } from "../lib/store";
 import { fetchAuthConfig, login, AuthConfig } from "../lib/api";
 import Icon from "./Icon";
 import Dialog from "./Dialog";
@@ -131,7 +131,6 @@ const AuthModal: Component = () => {
         localStorage.setItem("api_key", key);
         setIsAuthModalOpen(false);
         await restoreConnection();
-        pushToast("success", "Authenticated");
       } else {
         setErrorMessage(res.error || "Authentication failed");
         if (widgetId && window.turnstile) {

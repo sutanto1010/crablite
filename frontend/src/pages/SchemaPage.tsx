@@ -1,5 +1,5 @@
-import { Component, For, Show, createSignal, createMemo, onMount } from "solid-js";
-import { useSearchParams } from "@solidjs/router";
+import { Component, For, Show, createSignal, createMemo, createEffect, on } from "solid-js";
+import { useNavigate, useSearchParams } from "@solidjs/router";
 import Icon from "../components/Icon";
 import {
   databaseSchema,
@@ -7,7 +7,6 @@ import {
   metadataError,
   loadSchema,
   refreshMetadata,
-  selectSchemaObject,
   selectedSchemaObject,
   tableSchema,
   pushToast,
@@ -24,14 +23,14 @@ const objectIcons: Record<SchemaObject["object_type"], string> = {
 };
 
 const SchemaPage: Component = () => {
+  const navigate = useNavigate();
+  const preview = (name: string) => { navigate("/"); void openTablePreview(name); };
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = createSignal("");
   const [typeFilter, setTypeFilter] = createSignal<"all" | SchemaObject["object_type"]>("all");
   const [showDdl, setShowDdl] = createSignal(false);
 
-  onMount(() => {
-    loadSchema((params.object as string) || null);
-  });
+  createEffect(on(() => params.object, name => void loadSchema((name as string) || null)));
 
   const objects = createMemo(() => {
     const q = filter().trim().toLowerCase();
@@ -55,9 +54,8 @@ const SchemaPage: Component = () => {
     return out;
   });
 
-  const pick = async (object: SchemaObject) => {
+  const pick = (object: SchemaObject) => {
     setParams({ object: object.name });
-    await selectSchemaObject(object);
   };
 
   const copyDdl = async () => {
@@ -140,7 +138,7 @@ const SchemaPage: Component = () => {
                     <h2 class="font-mono text-sm font-semibold">{selectedObject()!.name}</h2>
                     <span class="badge badge-secondary">{selectedObject()!.object_type}</span>
                     <Show when={selectedObject()!.object_type === "view" || selectedObject()!.object_type === "table"}>
-                      <button type="button" class="btn btn-outline btn-sm ml-auto" onClick={() => openTablePreview(selectedObject()!.name)}>
+                      <button type="button" class="btn btn-outline btn-sm ml-auto" onClick={() => preview(selectedObject()!.name)}>
                         Preview rows
                       </button>
                     </Show>
@@ -164,7 +162,7 @@ const SchemaPage: Component = () => {
                     <button type="button" class="btn btn-outline btn-sm" onClick={copyDdl}>
                       <Icon name="content_copy" class="size-4" /> Copy DDL
                     </button>
-                    <button type="button" class="btn btn-default btn-sm" onClick={() => openTablePreview(schema()!.name)}>
+                    <button type="button" class="btn btn-default btn-sm" onClick={() => preview(schema()!.name)}>
                       <Icon name="play_arrow" class="size-4" /> Preview
                     </button>
                   </div>

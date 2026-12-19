@@ -90,6 +90,7 @@ pub struct Key {
     kind: String,
     ttl: i64,
     preview: String,
+    argument: String,
 }
 
 #[derive(Serialize)]
@@ -163,6 +164,7 @@ pub async fn scan(
         .filter(|(_, (_, ttl))| *ttl != -2)
         .map(|(name, (kind, ttl))| Key {
             preview: preview(&kind, &name),
+            argument: quote(&name),
             name: String::from_utf8(name).unwrap_or_else(|e| quote(e.as_bytes())),
             kind,
             ttl,

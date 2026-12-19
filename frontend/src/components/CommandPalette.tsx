@@ -17,7 +17,7 @@ const CommandPalette: Component = () => {
     { kind: "Go to Saved Queries", hint: "/saved", run: () => navigate("/saved") },
     { kind: "Go to Databases", hint: "/databases", run: () => navigate("/databases") },
     { kind: isRedis() ? "Run command" : "Run query", hint: "Ctrl+Enter", run: () => runQuery() },
-    { kind: "New tab", hint: "", run: () => addTab() },
+    { kind: "New tab", hint: "", run: () => { addTab(); navigate("/"); } },
     { kind: "Save query", hint: "Ctrl+S", run: () => setIsSaveModalOpen(true) },
   ].filter((action) => {
     if (!connection()) return action.hint === "/databases";

@@ -1,57 +1,178 @@
-import { Component, For, Show } from "solid-js";
-import { A } from "@solidjs/router";
-import { isRedis, tables, currentTable, openTablePreview, setPaletteOpen } from "../lib/store";
+import { Component, For, Show, createMemo, createSignal, createResource } from "solid-js";
+import { A, useLocation, useNavigate } from "@solidjs/router";
+import {
+  apiKey, connection, connectDatabase, currentDbPath, databaseSchema, dbFiles, disconnectDatabase,
+  fetchDbFiles, fetchTables, isConnecting, isQuerying, openTablePreview, pushToast, refreshRedisKeys,
+  sessions, setExplorerOpen, setIsAuthModalOpen, wideLayout, activeTab, quoteIdentifier,
+} from "../lib/store";
+import { fetchTableSchema, type Connection, type SchemaObject } from "../lib/api";
+import EngineIcon from "./EngineIcon";
 import RedisExplorer from "./RedisExplorer";
 import Icon from "./Icon";
 
-const ExplorerSidebar: Component = () => {
-  return (
-    <aside aria-label="Explorer" class="hidden w-64 shrink-0 flex-col gap-4 overflow-y-auto border-r border-border bg-card p-3 md:flex">
-      <Show when={!isRedis()} fallback={<RedisExplorer />}>
-        <div class="flex items-center justify-between">
-          <h2 class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Explorer</h2>
-          <button type="button" class="btn btn-ghost btn-sm btn-icon" onClick={() => setPaletteOpen(true)} title="Jump to table or action (Ctrl+K)" aria-label="Open command palette">
-            <Icon name="search" class="size-4" />
-          </button>
-        </div>
+const groups = [
+  { type: "table", title: "Tables", icon: "table", color: "text-emerald-600 dark:text-emerald-400" },
+  { type: "view", title: "Views", icon: "visibility", color: "text-violet-500" },
+  { type: "index", title: "Indexes", icon: "format_list_numbered", color: "text-blue-500" },
+  { type: "trigger", title: "Triggers", icon: "bolt", color: "text-amber-500" },
+] as const;
 
-        <section aria-label="Tables">
-          <div class="mb-1.5 flex items-center justify-between">
-            <h3 class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Tables ({tables().length})</h3>
-            <A href="/schema" class="text-xs text-primary hover:underline">
-              Schema
-            </A>
+const hideDrawer = () => { if (!wideLayout()) setExplorerOpen(false); };
+
+const TreeObject: Component<{ item: SchemaObject; group: typeof groups[number] }> = (props) => {
+  const navigate = useNavigate();
+  const [expanded, setExpanded] = createSignal(false);
+  const name = props.item.name;
+  const schema = `/schema?object=${encodeURIComponent(name)}`;
+  const [columns] = createResource(() => expanded() && name, async (table) => {
+    try {
+      return (await fetchTableSchema(table, apiKey(), () => setIsAuthModalOpen(true))).columns;
+    } catch (e: any) {
+      pushToast("error", e.message);
+      setExpanded(false);
+    }
+  });
+  const browse = () => {
+    hideDrawer();
+    navigate("/");
+    void openTablePreview(name);
+  };
+
+  return (
+    <>
+      <div class="tree-row group pl-8" data-active={activeTab().preview === `SELECT * FROM ${quoteIdentifier(name)}`}>
+        <Show when={props.group.type === "table"} fallback={<span class="size-4" />}>
+          <button aria-expanded={expanded()} aria-label={`Columns of ${name}`} onClick={() => setExpanded(!expanded())}>
+            <Icon name="chevron_right" class={`size-4 ${expanded() ? "rotate-90" : ""}`} />
+          </button>
+        </Show>
+        <button class="flex min-w-0 flex-1 items-center gap-1.5" title={name} disabled={isQuerying() || isConnecting()}
+          onClick={() => props.group.type === "table" || props.group.type === "view" ? browse() : navigate(schema)}>
+          <Icon name={props.group.icon} class={`size-4 ${props.group.color}`} />
+          <span class="truncate">{name}</span>
+        </button>
+        <A href={schema} class="flex opacity-0 group-hover:opacity-100 focus:opacity-100" title={`Schema of ${name}`}><Icon name="schema" class="size-4" /></A>
+      </div>
+      <Show when={expanded()}>
+        <Show when={columns.loading}><p class="pl-16 text-xs text-muted-foreground">Loading…</p></Show>
+        <For each={columns()}>{(column) =>
+          <div class="tree-row pl-16 text-xs" title={column.name}>
+            <Icon name={column.primary_key_position ? "key" : "table_rows"} class={`size-3.5 ${column.primary_key_position ? "text-amber-500" : "text-muted-foreground"}`} />
+            <span class="truncate">{column.name}</span>
+            <span class="ml-auto max-w-20 truncate text-[10px] text-muted-foreground">{column.declared_type}</span>
           </div>
-          <Show when={tables().length > 0} fallback={<p class="text-xs text-muted-foreground">No tables found.</p>}>
-            <ul class="flex flex-col gap-0.5" role="list">
-              <For each={tables()}>
-                {(name) => (
-                  <li>
-                    <button type="button" class="sidebar-item font-mono text-[13px]" data-active={currentTable() === name} onClick={() => openTablePreview(name)} title={`Preview ${name}`}>
-                      <Icon name="table" class="size-4 shrink-0" />
-                      <span class="truncate">{name}</span>
-                    </button>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </Show>
-        </section>
+        }</For>
       </Show>
-      <section aria-label="Shortcuts" class="mt-auto rounded-md bg-muted p-3 text-xs text-muted-foreground">
-        <div class="mb-1 font-semibold uppercase tracking-wider">Shortcuts</div>
-        <ul class="space-y-1">
-          <li>
-            <span class="kbd">Ctrl+Enter</span> run query
-          </li>
-          <li>
-            <span class="kbd">Ctrl+K</span> palette
-          </li>
-          <li>
-            <span class="kbd">Ctrl+S</span> save query
-          </li>
-        </ul>
-      </section>
+    </>
+  );
+};
+
+const ObjectTree: Component<{ filter: string }> = (props) => (
+  <For each={groups}>{(group) => {
+    const [open, setOpen] = createSignal(group.type === "table");
+    const objects = createMemo(() => databaseSchema()?.objects.filter(item =>
+      item.object_type === group.type && item.name.toLowerCase().includes(props.filter)) ?? []);
+    const expanded = () => !!props.filter || open();
+    return (
+      <Show when={!props.filter || objects().length}>
+        <button class="tree-row pl-5" aria-expanded={expanded()} onClick={() => setOpen(!open())}>
+          <Icon name="chevron_right" class={`size-4 ${expanded() ? "rotate-90" : ""}`} />
+          <Icon name={group.icon} class={`size-4 ${group.color}`} />
+          {group.title}<span class="text-xs text-muted-foreground">{objects().length}</span>
+        </button>
+        <Show when={expanded()}>
+          <For each={objects()} fallback={<p class="py-1 pl-11 text-xs text-muted-foreground">No {group.title.toLowerCase()}</p>}>
+            {(item) => <TreeObject group={group} item={item} />}
+          </For>
+        </Show>
+      </Show>
+    );
+  }}</For>
+);
+
+const ExplorerSidebar: Component = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [search, setSearch] = createSignal("");
+  const [collapsed, setCollapsed] = createSignal("");
+  const filter = () => search().trim().toLowerCase();
+  const files = createMemo(() => dbFiles().filter(file =>
+    !sessions().some(item => item.name === file.path) && file.path.toLowerCase().includes(filter())));
+
+  async function open(target: Connection | { kind: "sqlite"; path: string }) {
+    try {
+      await connectDatabase(target);
+      setCollapsed("");
+      setSearch("");
+      navigate("/");
+      hideDrawer();
+    } catch (e: any) {
+      pushToast("error", e.message);
+    }
+  }
+
+  function refresh() {
+    if (!apiKey()) return setIsAuthModalOpen(true);
+    void fetchDbFiles();
+    if (connection()?.kind === "sqlite") void fetchTables();
+    else refreshRedisKeys(n => n + 1);
+  }
+
+  return (
+    <aside aria-label="Connections" class="explorer">
+      <div class="pane-title">
+        Connections
+        <A href="/databases" title="Add connection" class="tool ml-auto" onClick={hideDrawer}><Icon name="add" class="size-4" /></A>
+        <button class="tool" onClick={refresh} aria-label="Refresh connections" title="Refresh"><Icon name="refresh" class="size-4" /></button>
+        <button class="tool" aria-label="Collapse sidebar" title="Collapse sidebar" onClick={() => setExplorerOpen(false)}><Icon name="chevron_left" class="size-4" /></button>
+      </div>
+      <label class="relative m-2 flex items-center">
+        <Icon name="search" class="absolute left-2 size-4 text-muted-foreground" />
+        <input class="input h-8 pl-7 text-xs" type="search" aria-label="Filter connections and objects" placeholder="Search connections, objects…" value={search()} onInput={e => setSearch(e.currentTarget.value)} />
+      </label>
+      <div class="min-h-0 flex-1 overflow-auto px-1 pb-3">
+        <For each={sessions()}>{(item) => {
+          const active = () => item.id === connection()?.id;
+          const expanded = () => active() && collapsed() !== item.id;
+          const toggle = () => {
+            if (!active() || location.pathname !== "/") return open(item);
+            setCollapsed(expanded() ? item.id : "");
+          };
+          return (
+            <Show when={active() || item.name.toLowerCase().includes(filter())}>
+              <div class="tree-row group" data-active={active()}>
+                <button class="flex min-w-0 flex-1 items-center gap-1.5" aria-expanded={expanded()} disabled={isConnecting()} title={item.name} onClick={toggle}>
+                  <Icon name="chevron_right" class={`size-4 ${expanded() ? "rotate-90" : ""}`} />
+                  <EngineIcon kind={item.kind} />
+                  <span class="truncate font-medium">{item.name}</span>
+                  <span class="size-1.5 shrink-0 rounded-full bg-success" />
+                </button>
+                <button class="flex opacity-50 hover:opacity-100" disabled={isConnecting()} aria-label={`Disconnect ${item.name}`} title="Disconnect"
+                  onClick={() => disconnectDatabase(item)}><Icon name="close" class="size-3.5" /></button>
+              </div>
+              <Show when={expanded()}>
+                <Show when={item.kind === "sqlite"} fallback={<div class="px-2 py-2"><RedisExplorer /></div>}>
+                  <ObjectTree filter={currentDbPath().toLowerCase().includes(filter()) ? "" : filter()} />
+                </Show>
+              </Show>
+            </Show>
+          );
+        }}</For>
+        <Show when={files().length}>
+          <p class="px-2 pt-4 pb-1 text-[11px] font-semibold text-muted-foreground">SQLite files</p>
+          <For each={files()}>{file =>
+            <button class="tree-row" title={`Open ${file.path}`} disabled={isConnecting()} onClick={() => open({ kind: "sqlite", path: file.path })}>
+              <Icon name="chevron_right" class="size-4" /><EngineIcon kind="sqlite" /><span class="truncate">{file.path}</span>
+            </button>
+          }</For>
+        </Show>
+        <Show when={!sessions().length && !files().length}>
+          <p class="p-3 text-xs text-muted-foreground">{filter() ? "No matching files" : "No open connections"}</p>
+        </Show>
+      </div>
+      <A class="flex items-center gap-2 border-t px-4 py-3 text-xs font-medium text-muted-foreground hover:bg-accent" href="/databases" onClick={hideDrawer}>
+        <Icon name="database" class="size-4" />Manage databases
+      </A>
     </aside>
   );
 };

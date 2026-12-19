@@ -5,7 +5,10 @@ Shared domain language for Crablite's database workspace.
 ## Language
 
 **Connection**
-A workspace's active SQLite file or Redis database. A temporary ID selects the live connection. The SQLite path or credential-free Redis address and database number scope saved queries and tabs.
+An open SQLite file or Redis database. A workspace can keep several connections open. A temporary ID selects the active connection. The SQLite path or credential-free Redis address and database number scope saved queries and tabs.
+
+**Preview tab**
+A tab opened by selecting a table, view or Redis key. Selecting the same object refreshes its preview. Editing its statement turns the tab into a draft, which later previews leave intact.
 
 **Key Explorer**
 A Redis key browser using cursor-based scans, optional glob patterns, type information, time to live, and type-specific preview commands.

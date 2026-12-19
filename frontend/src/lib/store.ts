@@ -1,5 +1,6 @@
 import { batch, createSignal, createMemo } from "solid-js";
 import * as api from "./api";
+import { engines } from "./engines";
 
 export type QueryResult = api.QueryResult;
 export type SavedQuery = api.SavedQuery;
@@ -12,6 +13,8 @@ export interface QueryTab {
     result: QueryResult | null;
     page: number;
     pageSize: number;
+    executedSql?: string;
+    preview?: string;
 }
 
 export interface Toast {
@@ -38,6 +41,11 @@ export const applyTheme = (value: "light" | "dark") => {
 };
 
 export const [connection, setConnection] = createSignal<api.Connection | null>(null);
+export const engine = () => engines[connection()?.kind ?? "sqlite"];
+const [sessions, setSessions] = createSignal<api.Connection[]>([]);
+export { sessions };
+export const [explorerOpen, setExplorerOpen] = createSignal(window.matchMedia("(min-width: 48rem)").matches);
+export const [panel, setPanel] = createSignal<"history" | "assistant" | null>(null);
 export const currentDbPath = () => connection()?.name || "";
 export const isRedis = () => connection()?.kind === "redis";
 export const isSQLite = () => connection()?.kind === "sqlite";
@@ -55,7 +63,7 @@ export const [isSaveModalOpen, setIsSaveModalOpen] = createSignal<boolean>(false
 export const [tables, setTables] = createSignal<string[]>([]);
 export const [currentTable, setCurrentTable] = createSignal<string | null>(null);
 
-const defaultTab = (): QueryTab => ({ id: uid(), name: "Query 1", sql: "", result: null, page: 1, pageSize: 100 });
+const defaultTab = (): QueryTab => ({ id: uid(), name: `${engine().editor} 1`, sql: "", result: null, page: 1, pageSize: 100 });
 
 // --- Persistent tabs (localStorage, scoped per DB) ---
 type PersistedTab = { id: string; name: string; sql: string };
@@ -109,8 +117,12 @@ let serverPersistTimer: number | undefined;
 const buildServerPayload = () => {
     const current = tabsSignal();
     const active = activeTabIdSignal();
+    // Keep the active tab and drafts ahead of reproducible previews when
+    // a browsing session grows beyond the server's tab limit.
+    const keep = new Set([active, ...current.filter(tab => !tab.preview).map(tab => tab.id), ...current.map(tab => tab.id)]);
+    const included = new Set([...keep].slice(0, MAX_PERSISTED_TABS));
     return {
-        tabs: current.slice(0, MAX_PERSISTED_TABS).map((t) => ({
+        tabs: current.filter(tab => included.has(tab.id)).map((t) => ({
             id: t.id,
             name: t.name,
             sql: (t.sql || "").slice(0, MAX_SQL_CHARS),
@@ -176,7 +188,7 @@ export const activeTab = createMemo(() => tabs().find((t) => t.id === activeTabI
 
 export const [queryHistory, setQueryHistory] = createSignal<{ sql: string; at: number }[]>([]);
 export const [isQuerying, setIsQuerying] = createSignal<boolean>(false);
-export const [isCorrecting, setIsCorrecting] = createSignal<boolean>(false);
+
 export const [lastExecutionMs, setLastExecutionMs] = createSignal<number | null>(null);
 
 export const [databaseSchema, setDatabaseSchema] = createSignal<api.DatabaseSchema | null>(null);
@@ -241,16 +253,35 @@ export const syncTabsFromServer = async (dbPath?: string): Promise<boolean> => {
     // Prefer server when: local is pristine, or server has content (last-write-wins for conflicts).
     // Keep local when it has unsaved content and server is empty/missing.
     if (!localIsPristine && !serverHasContent && localHasContent) return false;
-    _setTabs(toQueryTabs(sanitized));
-    _setActiveTabId(sanitized.activeTabId);
+    batch(() => {
+        _setTabs(toQueryTabs(sanitized));
+        _setActiveTabId(sanitized.activeTabId);
+    });
     writePersistNow();
     return true;
 };
 
+// Only opaque session IDs survive reload. Keep drafts and results in memory
+// on switches so a slow metadata write cannot replace more recent edits.
+const suspended = new Map<string, {
+    tabs: QueryTab[]; active: string; history: ReturnType<typeof queryHistory>; table: string | null;
+}>();
+
+const remember = (list: api.Connection[]) => {
+    setSessions(list);
+    sessionStorage.setItem("sessions", JSON.stringify(list.map((session) => session.id)));
+};
+
 const activate = (next: api.Connection | null) => {
-    if (api.connectionId() && api.connectionId() !== next?.id) {
-        void api.disconnect(apiKey()).catch(() => {});
+    const previous = connection();
+    if (previous) {
+        flushPersistedTabs();
+        if (sessions().some((item) => item.id === previous.id)) {
+            suspended.set(previous.id, { tabs: tabs(), active: activeTabId(), history: queryHistory(), table: currentTable() });
+        }
     }
+    const cached = next && suspended.get(next.id);
+    if (next) suspended.delete(next.id);
     if (next) sessionStorage.setItem("connection-id", next.id);
     else sessionStorage.removeItem("connection-id");
     if (next?.kind === "sqlite") {
@@ -262,6 +293,8 @@ const activate = (next: api.Connection | null) => {
     }
     batch(() => {
         setConnection(next);
+        setPanel(null);
+        setIsMetadataLoading(false);
         setTables([]);
         setCurrentTable(null);
         setDatabaseSchema(null);
@@ -275,7 +308,13 @@ const activate = (next: api.Connection | null) => {
         setSavedAllTags([]);
         setSavedSearch("");
         setSavedTag("");
-        if (next) restoreTabsForDb(next.name);
+        if (cached) {
+            _setTabs(cached.tabs);
+            _setActiveTabId(cached.active);
+            setQueryHistory(cached.history);
+            setCurrentTable(cached.table);
+            setLastExecutionMs(activeTab().result?.executionTime ?? null);
+        } else if (next) restoreTabsForDb(next.name);
         else {
             const fresh = defaultTab();
             _setTabs([fresh]);
@@ -284,16 +323,25 @@ const activate = (next: api.Connection | null) => {
     });
 };
 
-export const disconnectDatabase = () => {
-    flushPersistedTabs();
-    activate(null);
+export const disconnectDatabase = (target = connection()) => {
+    if (!target) return;
+    remember(sessions().filter((session) => session.id !== target.id));
+    suspended.delete(target.id);
+    if (target.id === connection()?.id) activate(null);
+    void api.disconnect(apiKey(), target.id).catch(() => {});
+};
+
+export const disconnectFile = (path: string) => {
+    const file = sessions().find((item) => item.kind === "sqlite" && item.name === path);
+    if (file) disconnectDatabase(file);
 };
 
 export const logoutUser = async () => {
-    disconnectDatabase();
-    await api.logout();
+    sessions().forEach(disconnectDatabase);
+    setDbFiles([]);
     localStorage.removeItem("api_key");
     setApiKey("");
+    await api.logout();
     setIsAuthModalOpen(true);
 };
 
@@ -306,9 +354,11 @@ export const refreshHealth = async () => {
 };
 
 export const fetchDbFiles = async () => {
+    const key = apiKey();
     setIsLoadingDbFiles(true);
     try {
-        setDbFiles(await api.getDbFiles(apiKey(), onUnauthorized));
+        const files = await api.getDbFiles(key, onUnauthorized);
+        if (key === apiKey()) setDbFiles(files);
     } catch (e: any) {
         if (e?.message !== "Unauthorized") pushToast("error", e?.message || "Failed to fetch db files");
         setDbFiles([]);
@@ -317,19 +367,24 @@ export const fetchDbFiles = async () => {
     }
 };
 
-// Only the opaque session id survives a reload. Never persist a Redis URL
-// supplied by the user, even when reconnecting to the same server.
-export const connectDatabase = async (target?: api.ConnectionTarget) => {
+export const connectDatabase = async (target?: api.ConnectionTarget | api.Connection) => {
     if (isConnecting()) return;
+    const existing = target && "id" in target ? target :
+        target?.kind === "sqlite" ? sessions().find((item) => item.name === target.path) : undefined;
     setIsConnecting(true);
     try {
-        const next = target
+        const next = target && !("id" in target) && !existing
             ? await api.connectDb(target, apiKey(), onUnauthorized)
-            : await api.currentConnection(apiKey(), onUnauthorized);
+            : await api.currentConnection(apiKey(), onUnauthorized, existing?.id);
         if (!apiKey()) return;
-        flushPersistedTabs();
-        activate(next);
+        const replaced = sessions().find((item) => item.name === next.name && item.id !== next.id);
+        if (replaced) disconnectDatabase(replaced);
+        if (!sessions().some((session) => session.id === next.id)) remember([...sessions(), next]);
+        if (next.id !== connection()?.id) activate(next);
         await Promise.all([isSQLite() && fetchTables(), fetchSavedQueries()]);
+    } catch (error: any) {
+        if (existing && error.message.includes("Connection unavailable")) disconnectDatabase(existing);
+        throw error;
     } finally {
         setIsConnecting(false);
     }
@@ -340,6 +395,14 @@ export const restoreConnection = async () => {
     // window may have since changed the last file in localStorage.
     const session = api.connectionId();
     const path = session ? sessionStorage.getItem("sqlite-path") : localStorage.getItem("last-db-file");
+    let ids: unknown;
+    try { ids = JSON.parse(sessionStorage.getItem("sessions") || "[]"); } catch {}
+    if (Array.isArray(ids) && ids.length) {
+        const live = await Promise.all(ids.slice(-32).filter(id => typeof id === "string").map(id =>
+            api.currentConnection(apiKey(), onUnauthorized, id).catch(() => null)));
+        if (!apiKey()) return;
+        remember(live.filter((item): item is api.Connection => !!item));
+    }
     if (session) {
         try {
             await connectDatabase();
@@ -365,16 +428,16 @@ export const fetchTables = async () => {
     const source = connection();
     if (!isSQLite()) return;
     try {
-        const next = await api.fetchTables(apiKey(), onUnauthorized);
+        const schema = await api.fetchDatabaseSchema(apiKey(), onUnauthorized);
+        const next = schema.objects.filter((object) => object.object_type === "table").map((object) => object.name);
         if (source !== connection()) return;
+        setDatabaseSchema(schema);
         setTables(next);
         const selected = currentTable();
         const table = selected && next.includes(selected) ? selected : next[0] || null;
         setCurrentTable(table);
-        if (table && !activeTab().sql.trim()) {
-            updateActiveTab({ sql: `SELECT * FROM ${quoteIdentifier(table)} LIMIT 100` });
-        }
     } catch (e: any) {
+        if (source !== connection()) return;
         if (e?.message !== "Unauthorized") pushToast("error", e?.message || "Failed to fetch tables");
         setTables([]);
         setCurrentTable(null);
@@ -382,14 +445,18 @@ export const fetchTables = async () => {
 };
 
 export const loadSchema = async (selectedName: string | null) => {
+    const source = connection();
     setIsMetadataLoading(true);
     setMetadataError(null);
     try {
         const database = await api.fetchDatabaseSchema(apiKey(), onUnauthorized);
+        if (source !== connection()) return;
         setDatabaseSchema(database);
         const selectedObject = database.objects.find((object) => object.name === selectedName);
         if (selectedObject?.object_type === "table") {
-            setTableSchema(await api.fetchTableSchema(selectedObject.name, apiKey(), onUnauthorized));
+            const schema = await api.fetchTableSchema(selectedObject.name, apiKey(), onUnauthorized);
+            if (source !== connection()) return;
+            setTableSchema(schema);
             setSelectedSchemaObject(selectedObject.name);
             setCurrentTable(selectedObject.name);
         } else {
@@ -397,34 +464,23 @@ export const loadSchema = async (selectedName: string | null) => {
             setSelectedSchemaObject(selectedObject?.name || null);
         }
     } catch (error: any) {
-        setMetadataError(error.message);
+        if (source === connection()) setMetadataError(error.message);
     } finally {
-        setIsMetadataLoading(false);
-    }
-};
-
-export const openTableSchema = async (name: string) => {
-    setCurrentTable(name);
-    await loadSchema(name);
-};
-
-export const selectSchemaObject = async (object: api.SchemaObject) => {
-    if (object.object_type === "table") await openTableSchema(object.name);
-    else {
-        setTableSchema(null);
-        setSelectedSchemaObject(object.name);
+        if (source === connection()) setIsMetadataLoading(false);
     }
 };
 
 export const openSqliteInternals = async () => {
+    const source = connection();
     setIsMetadataLoading(true);
     setMetadataError(null);
     try {
-        setSqliteInternals(await api.fetchSqliteInternals(apiKey(), onUnauthorized));
+        const data = await api.fetchSqliteInternals(apiKey(), onUnauthorized);
+        if (source === connection()) setSqliteInternals(data);
     } catch (error: any) {
-        setMetadataError(error.message);
+        if (source === connection()) setMetadataError(error.message);
     } finally {
-        setIsMetadataLoading(false);
+        if (source === connection()) setIsMetadataLoading(false);
     }
 };
 
@@ -510,28 +566,34 @@ export const removeSavedQuery = async (id: number) => {
 
 export const updateActiveTab = (patch: Partial<QueryTab>) => {
     const id = activeTabId();
+    if (patch.sql !== undefined && patch.sql !== activeTab().sql) patch = { preview: undefined, ...patch };
     setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
 };
 
-export const addTab = (sql = "") => {
+export const addTab = (sql = "", name?: string) => {
     const existing = new Set(tabs().map((t) => t.name));
     let n = tabs().length + 1;
-    while (existing.has(`Query ${n}`)) n++;
-    const tab: QueryTab = { id: uid(), name: `Query ${n}`, sql, result: null, page: 1, pageSize: 100 };
-    setTabs((prev) => [...prev, tab]);
-    setActiveTabId(tab.id);
+    while (existing.has(`${engine().editor} ${n}`)) n++;
+    const tab: QueryTab = { id: uid(), name: name || `${engine().editor} ${n}`, sql, result: null, page: 1, pageSize: 100 };
+    batch(() => {
+        setTabs((prev) => [...prev, tab]);
+        setActiveTabId(tab.id);
+    });
 };
 
 export const closeTab = (id: string) => {
     const prev = tabs();
     if (prev.length === 1) {
-        setTabs([{ ...prev[0], result: null, page: 1 }]);
+        const next = defaultTab();
+        batch(() => { setTabs([next]); setActiveTabId(next.id); });
         return;
     }
     const next = prev.filter((t) => t.id !== id);
     if (next.length === prev.length) return;
-    setTabs(next);
-    if (id === activeTabId()) setActiveTabId(next[next.length - 1].id);
+    batch(() => {
+        setTabs(next);
+        if (id === activeTabId()) setActiveTabId(next[next.length - 1].id);
+    });
 };
 
 export const runQuery = async (sqlOverride?: string, pageOverride?: number) => {
@@ -541,18 +603,16 @@ export const runQuery = async (sqlOverride?: string, pageOverride?: number) => {
     if (!source || !sql || isQuerying() || isConnecting()) return;
     const setResult = (result: QueryResult) => {
         if (connection() !== source) return;
-        setTabs((prev) => prev.map((item) => item.id === tab.id ? { ...item, result } : item));
+        setTabs((prev) => prev.map((item) => item.id === tab.id ? { ...item, result, executedSql: sql } : item));
     };
     const pageSize = tab.pageSize;
-    const page = pageOverride ?? tab.page;
+    const page = pageOverride ?? 1;
     const offset = (page - 1) * pageSize;
     setIsQuerying(true);
-    updateActiveTab({ sql, page });
+    updateActiveTab({ page });
     const startTime = performance.now();
     try {
-        const data = source.kind === "redis"
-            ? await api.execRedis(sql, apiKey(), onUnauthorized)
-            : await api.execSql(sql, apiKey(), { limit: pageSize, offset }, onUnauthorized);
+        const data = await engines[source.kind].execute(sql, apiKey(), { limit: pageSize, offset }, onUnauthorized);
         if (source !== connection()) return;
         setLastExecutionMs(data.executionTime ?? performance.now() - startTime);
         setResult(data);
@@ -579,30 +639,18 @@ export const runQuery = async (sqlOverride?: string, pageOverride?: number) => {
     }
 };
 
-export const correctSql = async () => {
-    const tab = activeTab();
-    const source = connection();
-    if (!isSQLite() || !tab.sql.trim() || isCorrecting()) return;
-    setIsCorrecting(true);
-    try {
-        const result = await api.correctSql(tab.sql, currentTable() || "", apiKey(), onUnauthorized);
-        if (source !== connection() || tab.id !== activeTabId()) return;
-        if (result.sql) {
-            updateActiveTab({ sql: result.sql });
-            pushToast("success", "SQL corrected by AI");
-        } else if (result.error) {
-            pushToast("error", `AI Error: ${result.error}`);
-        }
-    } catch (e: any) {
-        pushToast("error", e?.message || "Failed to correct SQL");
-    } finally {
-        setIsCorrecting(false);
-    }
+export const openPreview = async (name: string, sql: string) => {
+    if (isConnecting() || isQuerying()) return;
+    // Restored tabs only have a name and text. Reuse an exact match and
+    // never run modified editor contents when a tree item is clicked.
+    const existing = tabs().find(tab => tab.sql === sql && (tab.preview === sql || tab.name === name));
+    if (existing) setActiveTabId(existing.id);
+    else addTab(sql, name);
+    updateActiveTab({ preview: sql });
+    await runQuery(sql, 1);
 };
 
-export const openTablePreview = async (name: string) => {
-    setCurrentTable(name);
-    if (tabs().length === 0) addTab();
-    updateActiveTab({ sql: `SELECT * FROM ${quoteIdentifier(name)} LIMIT 100`, page: 1 });
-    await runQuery(`SELECT * FROM ${quoteIdentifier(name)} LIMIT 100`, 1);
+export const openTablePreview = (name: string) => {
+    if (tables().includes(name)) setCurrentTable(name);
+    return openPreview(name, `SELECT * FROM ${quoteIdentifier(name)}`);
 };

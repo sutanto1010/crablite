@@ -133,8 +133,8 @@ export interface Connection {
 
 export const connectionId = () => sessionStorage.getItem("connection-id");
 
-const getHeaders = (apiKey: string) => ({
-    "x-connection-id": connectionId() || "disconnected",
+const getHeaders = (apiKey: string, id = connectionId()) => ({
+    "x-connection-id": id || "disconnected",
     "Content-Type": "application/json",
     ...(apiKey ? { "x-api-key": apiKey } : {}),
 });
@@ -246,10 +246,10 @@ export const getHealth = async (): Promise<HealthResult> => {
     return await res.json();
 };
 
-const request = async <T>(path: string, apiKey: string, onUnauthorized: () => void, body?: unknown): Promise<T> => {
+const request = async <T>(path: string, apiKey: string, onUnauthorized: () => void, body?: unknown, id = connectionId()): Promise<T> => {
     const res = await fetch(`./api/${path}`, {
         method: body === undefined ? "GET" : "POST",
-        headers: getHeaders(apiKey),
+        headers: getHeaders(apiKey, id),
         credentials: "same-origin",
         body: JSON.stringify(body),
     });
@@ -261,14 +261,15 @@ const request = async <T>(path: string, apiKey: string, onUnauthorized: () => vo
 export const connectDb = (target: ConnectionTarget, apiKey: string, onUnauthorized: () => void) =>
     request<Connection>("connect", apiKey, onUnauthorized, target);
 
-export const currentConnection = (apiKey: string, onUnauthorized: () => void) =>
-    request<Connection>("connection", apiKey, onUnauthorized);
+export const currentConnection = (apiKey: string, onUnauthorized: () => void, id?: string) =>
+    request<Connection>("connection", apiKey, onUnauthorized, undefined, id);
 
-export const disconnect = async (apiKey: string) => {
-    await fetch("./api/connection", { method: "DELETE", headers: getHeaders(apiKey), credentials: "same-origin" });
+export const disconnect = async (apiKey: string, id: string) => {
+    await fetch("./api/connection", { method: "DELETE", headers: getHeaders(apiKey, id), credentials: "same-origin" });
 };
 
 export interface RedisKey {
+    argument: string;
     name: string;
     kind: string;
     ttl: number;

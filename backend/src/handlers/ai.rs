@@ -38,7 +38,7 @@ pub async fn correct_sql(
     let schema = {
         let pool = &pool;
         let columns: Vec<(String, String, bool, bool)> = sqlx::query_as::<_, (String, String, bool, bool)>(
-            "SELECT name, type, notnull = 1, pk = 1 FROM pragma_table_info(?)"
+            "SELECT name, type, `notnull` = 1, pk = 1 FROM pragma_table_info(?)"
         )
         .bind(&payload.table)
         .fetch_all(pool)
@@ -64,7 +64,7 @@ pub async fn correct_sql(
             schema_str.push_str(&format!("  {} REFERENCES {}({})\n", from, to_table, to_col));
         }
         // try to fetch one sample row from the table
-        let sample_row = sqlx::query(&format!("SELECT * FROM {} LIMIT 1", payload.table))
+        let sample_row = sqlx::query(&format!("SELECT * FROM \"{}\" LIMIT 1", payload.table.replace('"', "\"\"")))
             .fetch_optional(pool)
             .await
             .ok()
@@ -101,7 +101,6 @@ pub async fn correct_sql(
         If user intent is ambiguous, return a simple SELECT * FROM <table> LIMIT 10.",
         payload.table, schema, payload.sql
     );
-    tracing::debug!("AI API prompt: {}", prompt);
 
     let response = client.post(format!("{}/chat/completions", base_url))
         .bearer_auth(api_key.unwrap())
@@ -121,7 +120,6 @@ pub async fn correct_sql(
             if resp.status().is_success() {
                 let body: Value = resp.json().await.unwrap_or(json!({}));
                 let content = body["choices"][0]["message"]["content"].as_str().unwrap_or("");
-                tracing::info!("AI API response: {}", content);
                 
                 Json(CorrectResponse {
                     sql: Some(content.to_string()),

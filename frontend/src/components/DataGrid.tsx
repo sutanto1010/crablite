@@ -1,5 +1,5 @@
 import { Component, For, Show, createSignal, createMemo, createEffect } from "solid-js";
-import { activeTab, activeTabId, runQuery, isQuerying, pushToast, updateActiveTab, apiKey, setIsAuthModalOpen, quoteIdentifier } from "../lib/store";
+import { connection, activeTab, activeTabId, runQuery, isQuerying, pushToast, updateActiveTab, apiKey, setIsAuthModalOpen, quoteIdentifier } from "../lib/store";
 import { execSql as execRawSql, fetchTableSchema } from "../lib/api";
 import type { TableSchema } from "../lib/api";
 import Icon from "./Icon";
@@ -220,7 +220,7 @@ const DataGrid: Component = () => {
     setEditing(null);
   });
 
-  const detectedTable = createMemo(() => detectSingleTable(activeTab().sql));
+  const detectedTable = createMemo(() => detectSingleTable(activeTab().executedSql ?? ""));
 
           // Load the source table schema lazily once a single-table result is shown,
   // so both bulk actions and inline editing can build PK predicates.
@@ -423,6 +423,8 @@ const tableColInfo = (colIdx: number) => {
   };
 
   const runBulk = async (sql: string, count: number, verb: string) => {
+    const source = connection();
+    const original = result();
     setBulkRunning(true);
     try {
       const data = await execRawSql(sql, apiKey(), undefined, () => setIsAuthModalOpen(true));
@@ -430,7 +432,7 @@ const tableColInfo = (colIdx: number) => {
       pushToast("success", `${verb} ${data.affectedRows ?? count} row(s)`);
       setConfirmKind(null);
       setSelected(new Set<number>());
-      await runQuery(undefined, page());
+      if (source === connection() && original === result()) await runQuery(activeTab().executedSql, page());
     } catch (e: any) {
       pushToast("error", e?.message || `Bulk ${verb.toLowerCase()} failed`);
     } finally {
@@ -484,6 +486,7 @@ const tableColInfo = (colIdx: number) => {
   const saveEdit = async () => {
     const pos = editing();
     if (!pos || savingCell()) return;
+    const source = connection();
     const res = result();
     const row = sortedRows()[pos.r];
     // Re-resolve the column now: schema may have arrived after the editor opened.
@@ -497,6 +500,7 @@ const tableColInfo = (colIdx: number) => {
         info = null;
       }
     }
+    if (source !== connection() || res !== result()) return;
     if (!info || !res || !row) {
       pushToast("error", !info ? "Column not in table schema (expression or alias is read-only)" : "Cannot save: result changed");
       setEditing(null);
@@ -524,7 +528,7 @@ const tableColInfo = (colIdx: number) => {
         pushToast("success", `Updated ${info.name}`);
       }
       setEditing(null);
-      await runQuery(undefined, page());
+      if (source === connection() && res === result()) await runQuery(activeTab().executedSql, page());
     } catch (e: any) {
       pushToast("error", e?.message || "Update failed");
     } finally {
@@ -545,7 +549,7 @@ const tableColInfo = (colIdx: number) => {
   };
 
   return (
-    <div class="flex min-h-0 flex-1 flex-col gap-2">
+    <div class="grid-body flex min-h-0 flex-1 flex-col overflow-auto">
       <Show when={result()?.error}>
         <div class="alert alert-error text-sm" role="alert">
           <Icon name="error" class="size-4 shrink-0" />
@@ -554,9 +558,9 @@ const tableColInfo = (colIdx: number) => {
       </Show>
 
       <Show when={result() && !result()!.error}>
-        <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" role="status" aria-live="polite">
-          <span class="badge badge-secondary font-mono">
-            {result()!.totalRows != null ? `${result()!.totalRows} rows total` : `${result()!.rows.length} rows`} · page {page()}/{totalPages()}
+        <div class="grid-controls flex shrink-0 items-center gap-2 overflow-x-auto border-b px-2 py-1 text-xs whitespace-nowrap text-muted-foreground" role="status" aria-live="polite">
+          <span class="font-mono">
+            {result()!.totalRows != null ? `${result()!.totalRows} rows total` : `${result()!.rows.length} rows`}
           </span>
           <Show when={result()!.executionTime != null}>
             <span class="font-mono">{result()!.executionTime!.toFixed(1)} ms</span>
@@ -565,7 +569,7 @@ const tableColInfo = (colIdx: number) => {
             <span>{result()!.affectedRows} affected</span>
           </Show>
           <div class="ml-auto flex items-center gap-1.5">
-            <div class="join" role="tablist" aria-label="Result view">
+            <div class="join flex" role="tablist" aria-label="Result view">
               <button
                 type="button"
                 role="tab"
@@ -600,14 +604,14 @@ const tableColInfo = (colIdx: number) => {
                 CSV
               </button>
             </div>
-            <label class="flex items-center gap-1.5">
+            <label class="flex items-center gap-1.5" classList={{ hidden: result()?.totalRows == null }}>
               <span class="sr-only">Rows per page</span>
               <select
                 class="select h-8 w-auto py-1 text-xs"
                 value={activeTab().pageSize}
                 onChange={(e) => {
                   updateActiveTab({ pageSize: Number(e.currentTarget.value), page: 1 });
-                  runQuery(undefined, 1);
+                  runQuery(activeTab().executedSql, 1);
                 }}
                 aria-label="Rows per page"
               >
@@ -692,12 +696,12 @@ const tableColInfo = (colIdx: number) => {
           <Show
             when={view() === "table"}
             fallback={
-              <div class="min-h-0 flex-1 overflow-auto rounded-md border border-border" tabindex="0" aria-label={view() === "json" ? "Query results JSON" : "Query results CSV"}>
+              <div class="min-h-24 flex-1 overflow-auto" tabindex="0" aria-label={view() === "json" ? "Query results JSON" : "Query results CSV"}>
                 <pre class="whitespace-pre-wrap break-words p-3 font-mono text-xs">{view() === "json" ? jsonText() : csvText()}</pre>
               </div>
             }
           >
-          <div class="min-h-0 flex-1 overflow-auto rounded-md border border-border" tabindex="0" aria-label="Query results table">
+          <div class="min-h-24 flex-1 overflow-auto" tabindex="0" aria-label="Query results table">
             <table class="data-table">
               <thead>
                 <tr>
@@ -741,7 +745,6 @@ const tableColInfo = (colIdx: number) => {
                           <td
                             class={rowEligible() ? "cursor-text hover:bg-accent/50" : undefined}
                             title={formatCell(cell)}
-                            onClick={() => startEdit(i(), ci())}
                             onDblClick={() => startEdit(i(), ci())}
                           >
                             <Show
@@ -777,14 +780,14 @@ const tableColInfo = (colIdx: number) => {
             </table>
           </div>
           </Show>
-          <div class="flex items-center justify-between gap-2 text-xs">
-            <button type="button" class="btn btn-outline btn-sm" disabled={page() <= 1 || isQuerying()} onClick={() => runQuery(undefined, page() - 1)}>
+          <div class="flex items-center justify-between gap-2 border-t px-2 py-1 text-xs">
+            <button type="button" class="btn btn-outline btn-sm" disabled={page() <= 1 || isQuerying()} onClick={() => runQuery(activeTab().executedSql, page() - 1)}>
               <Icon name="chevron_left" class="size-4" /> Prev
             </button>
             <span class="font-mono text-muted-foreground" aria-live="polite">
               Page {page()} of {totalPages()}
             </span>
-            <button type="button" class="btn btn-outline btn-sm" disabled={page() >= totalPages() || isQuerying()} onClick={() => runQuery(undefined, page() + 1)}>
+            <button type="button" class="btn btn-outline btn-sm" disabled={page() >= totalPages() || isQuerying()} onClick={() => runQuery(activeTab().executedSql, page() + 1)}>
               Next <Icon name="chevron_right" class="size-4" />
             </button>
           </div>
@@ -792,7 +795,7 @@ const tableColInfo = (colIdx: number) => {
       </Show>
 
       <Show when={!result()}>
-        <div class="grid flex-1 place-items-center rounded-md border border-dashed border-border p-8 text-center">
+        <div class="grid flex-1 place-items-center p-4 text-center text-muted-foreground">
           <div>
             <Icon name="terminal" class="mx-auto mb-2 size-8 text-muted-foreground" />
             <p class="text-sm font-medium">No results yet</p>

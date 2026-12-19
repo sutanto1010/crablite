@@ -1,3 +1,5 @@
+import add_notes from "@material-symbols/svg-400/outlined/add_notes.svg?raw";
+import left_panel_open from "@material-symbols/svg-400/outlined/left_panel_open.svg?raw";
 import { Component } from "solid-js";
 import accountTree from "@material-symbols/svg-400/outlined/account_tree.svg?raw";
 import add from "@material-symbols/svg-400/outlined/add.svg?raw";
@@ -37,6 +39,8 @@ import upload from "@material-symbols/svg-400/outlined/upload.svg?raw";
 import visibility from "@material-symbols/svg-400/outlined/visibility.svg?raw";
 
 const icons: Record<string, string> = {
+  left_panel_open,
+  add_notes,
   account_tree: accountTree,
   add,
   smart_toy: smartToy,

@@ -7,3 +7,4 @@
 .trae/documents
 
 .DS_Store
+/frontend/test-results

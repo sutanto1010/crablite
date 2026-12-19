@@ -1,9 +1,15 @@
 import { Component, For, Show, createEffect, createSignal, on, onCleanup } from "solid-js";
+import { useNavigate } from "@solidjs/router";
 import { scanKeys, type RedisKey } from "../lib/api";
-import { activeTab, apiKey, isQuerying, redisRevision, runQuery, setIsAuthModalOpen } from "../lib/store";
+import { activeTab, apiKey, isQuerying, redisRevision, openPreview, setIsAuthModalOpen, setExplorerOpen, wideLayout, addTab } from "../lib/store";
 import Icon from "./Icon";
 
 const RedisExplorer: Component = () => {
+  const navigate = useNavigate();
+  const workspace = () => {
+    navigate("/");
+    if (!wideLayout()) setExplorerOpen(false);
+  };
   const [pattern, setPattern] = createSignal("");
   const [keys, setKeys] = createSignal<RedisKey[]>([]);
   const [cursor, setCursor] = createSignal("0");
@@ -42,14 +48,18 @@ const RedisExplorer: Component = () => {
         <h2 class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           Keys ({keys().length}{cursor() !== "0" ? "+" : ""})
         </h2>
+        <button class="tool ml-auto" aria-label="New string key" title="Draft a new string key" onClick={() => {
+          workspace();
+          addTab('SET "key" "value" NX', "New key");
+        }}><Icon name="add" class="size-4" /></button>
         <button type="button" class="btn btn-ghost btn-sm btn-icon" onClick={() => load()} aria-label="Refresh keys" title="Refresh keys">
           <Icon name="refresh" class="size-4" />
         </button>
       </div>
       <form class="flex gap-1" onSubmit={(e) => { e.preventDefault(); void load(); }}>
-        <input class="input input-mono min-w-0 flex-1" aria-label="Redis key pattern" placeholder="Match user:*"
+        <input class="input input-mono h-8 min-w-0 flex-1 text-xs" aria-label="Redis key pattern" placeholder="Match user:*"
           value={pattern()} onInput={(e) => setPattern(e.currentTarget.value)} />
-        <button class="btn btn-outline btn-icon" aria-label="Scan keys" title="Scan keys">
+        <button class="btn btn-outline btn-sm btn-icon" aria-label="Scan keys" title="Scan keys">
           <Icon name="search" class="size-4" />
         </button>
       </form>
@@ -62,14 +72,30 @@ const RedisExplorer: Component = () => {
         <For each={keys()}>
           {(key) => (
             <li>
-              <button type="button" class="sidebar-item" title={key.preview} disabled={isQuerying()}
-                data-active={activeTab().sql === key.preview} onClick={() => runQuery(key.preview, 1)}>
+              <div class="flex items-center">
+              <button type="button" class="sidebar-item min-w-0 flex-1" title={key.preview} disabled={isQuerying()}
+                data-active={activeTab().sql === key.preview} onClick={() => { workspace(); void openPreview(key.name || '""', key.preview); }}>
                 <span class="min-w-0 flex-1">
                   <span class="block truncate font-mono text-foreground">{key.name || '""'}</span>
                   <span class="text-xs">{key.kind} · {key.ttl < 0 ? "No expiry" : `TTL ${key.ttl}s`}</span>
                 </span>
-                <Icon name="chevron_right" class="size-4" />
               </button>
+              <select aria-label={`Actions for ${key.name}`} title="Prepare a command in a new tab"
+                class="w-7 cursor-pointer appearance-none bg-transparent text-center text-muted-foreground"
+                onChange={e => {
+                  const action = e.currentTarget.value;
+                  e.currentTarget.value = "";
+                  if (!action) return;
+                  workspace();
+                  addTab(action, `${action.split(" ")[0]} · ${key.name}`);
+                }}>
+                <option value="">•••</option>
+                <option value={`EXPIRE ${key.argument} 3600`}>Set TTL…</option>
+                <option value={`PERSIST ${key.argument}`}>Remove TTL…</option>
+                <option value={`RENAMENX ${key.argument} "new-name"`}>Rename…</option>
+                <option value={`DEL ${key.argument}`}>Delete…</option>
+              </select>
+              </div>
             </li>
           )}
         </For>

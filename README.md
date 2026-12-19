@@ -7,17 +7,19 @@
 
 Crablite is a lightweight web tool for managing SQLite files and Redis databases. It uses Rust (Axum) and Solid.js.
 
-Open **Databases** to choose an engine. Each workspace has its own connection. Editor tabs and saved queries are scoped to the selected database.
+Open **New connection** and choose **SQLite** or **Redis**. The workspace takes inspiration from [DBX](https://github.com/t8y2/dbx). Switch between open databases in **Connections** to return to each database’s tabs, results and history. The green dots mark open connections. The highlighted connection receives commands.
 
-![introduction](introduction.jpg)
+![SQLite editor, table tree, results grid and SQL assistant](doc/workspace-sqlite.png)
 
-![screenshot](screenshot.png)
+![Redis hash preview and key browser in dark mode](doc/workspace-redis.png)
 
 ## Features
 
-- **Redis console** — Browse keys by pattern, inspect types and expiration times, preview values, and run individual commands.
-- **SQLite workspace** — Multi-tab SQL editor (CodeMirror) with table name completion, paginated results, execution time, affected rows, and recent history.
-- **AI Fix**: Sends table schema plus a sample row to an OpenAI-compatible API to correct, complete, or generate SQLite SQL.
+- **Connections** — Search SQLite files and objects, expand tables to see columns and primary keys, and open table, view or Redis key previews in separate tabs. Disconnect with the × next to a connection.
+- **Redis console** — Scan keys by pattern, inspect types and expiration times, and switch between collection tables and raw replies. The key menu drafts commands for TTL changes, renames and deletion. Review and run each command explicitly.
+- **SQLite workspace** — Run the selected SQL or the whole editor, inspect a single statement with **Explain**, and drag the divider to resize the results. Double-click editable cells in single-table results with primary keys. Copy data or export CSV.
+- **SQL assistant** — Generate or fix SQLite SQL using an OpenAI-compatible provider. Choosing a table includes its schema and a sample row in the prompt. Open the response in a new tab to review it before execution.
+- **History** — Open recent statements in a new tab without executing them. Results and history live in memory. Up to 20 tabs per database and saved queries persist across reloads.
 - **Schema explorer**: Browse tables, views, indexes, and triggers, inspect per-table columns, foreign keys, indexes, triggers, and copy combined DDL.
 - **SQLite internals**: Curated database, connection, and engine PRAGMAs plus full `sqlite_schema` entries.
 - **Saved queries**: Per-database saved queries with name search and tags, stored in `.crablite_metadata.db` under `DB_DIR`.
@@ -96,9 +98,9 @@ Useful flags: `--check-only`, `--version X.Y.Z`, `--no-restart`, `--service NAME
 
 ### Connecting to a database
 
-For **SQLite**, mount or copy your `.db` files into `DB_DIR`. Choose a file in **Databases → SQLite** or create one there.
+For **SQLite**, mount or copy your `.db` files into `DB_DIR`. Choose a file in **New connection → SQLite** or create one there.
 
-For **Redis**, choose **Databases → Redis** and enter a URL that the Crablite server can reach. In Docker, use the Redis service name on the shared network. For example, `redis://cache:6379/0` selects database 0 on the service named `cache`. Use `redis://:password@host:6379/1` for password authentication or `rediss://user:password@host:6380/1` for ACL credentials over TLS. Percent-encode special characters in credentials.
+For **Redis**, choose **New connection → Redis**. Enter a URL or choose **Host and port** to set the host, port, database number, optional credentials and TLS. The address must be reachable from the Crablite server. In Docker, use the Redis service name on the shared network. For example, `redis://cache:6379/0` selects database 0 on the service named `cache`. Use `redis://:password@host:6379/1` for password authentication or `rediss://user:password@host:6380/1` for ACL credentials over TLS. Percent-encode special characters in credentials.
 
 Use the **Keys** search box to scan by pattern such as `user:*`. **Scan more** continues from the returned cursor, including when a page has no matches. Select a key to run a preview for a string, hash, list, set, sorted set, or stream. The console accepts one command per run. Try each line separately.
 
@@ -179,6 +181,12 @@ The backend service runs at `http://localhost:3000`.
 ### Tests
 
 Run `cargo test` in `backend/` and `pnpm exec tsc --noEmit` in `frontend/`. To exercise a disposable Redis instance, run `CRABLITE_TEST_REDIS_URL=redis://localhost:6379/0 cargo test -- --include-ignored`. The Redis integration test writes a randomly named key with a 60-second expiry and deletes it.
+
+To run the workspace tests, build the backend with `cargo build` in `backend/`. In `frontend/`, run `pnpm build`, `pnpm exec playwright install chromium` and `pnpm exec playwright test`. Set `CHROME_CHANNEL=chrome` to use installed Chrome. The tests start Crablite with a temporary database directory. Set `CRABLITE_TEST_REDIS_URL` to a disposable instance to include the live Redis browser test.
+
+### Adding an engine
+
+Define its connection target and session variant in `backend/src/handlers/connection.rs` and `backend/src/database.rs`. Add the corresponding target in `frontend/src/lib/api.ts` and register its label, editor, capabilities and execution adapter in `frontend/src/lib/engines.ts`. Supply an engine-specific connection form, explorer and result view where needed. Use a stable, credential-free database name for saved queries and tabs. Test switching, disconnecting and restoring sessions alongside both existing engines.
 
 ### 3. Build for Release
 

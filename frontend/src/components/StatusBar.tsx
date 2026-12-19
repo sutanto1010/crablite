@@ -1,6 +1,6 @@
 import { Component, Show } from "solid-js";
 import { A } from "@solidjs/router";
-import { isSQLite, isRedis, health, lastExecutionMs, currentDbPath, isQuerying } from "../lib/store";
+import { isSQLite, engine, health, lastExecutionMs, currentDbPath, isQuerying } from "../lib/store";
 import Icon from "./Icon";
 
 const StatusBar: Component = () => {
@@ -8,7 +8,7 @@ const StatusBar: Component = () => {
     <footer class="flex h-8 shrink-0 items-center gap-4 border-t border-border bg-card px-3 text-xs text-muted-foreground" aria-label="Status bar">
       <A href="/databases" class="flex min-w-0 items-center gap-1.5 hover:text-foreground">
         <Icon name="database" class="size-3.5 shrink-0" />
-        <Show when={currentDbPath()}><strong>{isRedis() ? "Redis" : "SQLite"}</strong></Show>
+        <Show when={currentDbPath()}><strong>{engine().label}</strong></Show>
         <span class="truncate font-mono" title={currentDbPath() || "No database connected"}>
           {currentDbPath() || "No database"}
         </span>

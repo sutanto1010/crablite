@@ -9,14 +9,14 @@ const Toasts: Component = () => {
         {(toast) => (
           <div
             role={toast.kind === "error" ? "alert" : "status"}
-            class={`card pointer-events-auto flex items-start gap-2.5 p-3 text-sm shadow-lg ${toast.kind === "error" ? "border-destructive/40" : ""}`}
+            class={`card flex items-center gap-2 px-3 py-1 text-xs shadow-lg ${toast.kind === "error" ? "border-destructive/40" : ""}`}
           >
             <Icon
               name={toast.kind === "error" ? "error" : toast.kind === "success" ? "check" : "bolt"}
               class={`size-4 shrink-0 mt-0.5 ${toast.kind === "error" ? "text-destructive" : toast.kind === "success" ? "text-success" : "text-primary"}`}
             />
             <p class="min-w-0 flex-1 break-words">{toast.message}</p>
-            <button type="button" class="btn btn-ghost btn-sm btn-icon shrink-0" onClick={() => dismissToast(toast.id)} aria-label="Dismiss notification">
+            <button type="button" class="pointer-events-auto btn btn-ghost btn-sm btn-icon shrink-0" onClick={() => dismissToast(toast.id)} aria-label="Dismiss notification">
               <Icon name="close" class="size-3.5" />
             </button>
           </div>

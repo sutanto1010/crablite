@@ -33,6 +33,16 @@ pub struct QueryResponse {
 const DEFAULT_PAGE_SIZE: i64 = 100;
 const MAX_PAGE_SIZE: i64 = 1000;
 
+// SQLite EXPLAIN cannot be wrapped in a subquery. Only accept a single
+// statement so a trailing write can never be executed by the plan action.
+async fn explain(pool: &sqlx::SqlitePool, sql: &str) -> Result<Vec<SqliteRow>, sqlx::Error> {
+    let statement = sql.trim().trim_end_matches(';');
+    if statement.contains(';') {
+        return Err(sqlx::Error::Protocol("Explain requires one statement without embedded semicolons".into()));
+    }
+    sqlx::query(statement).fetch_all(pool).await
+}
+
 async fn count_total_rows(pool: &sqlx::SqlitePool, sql: &str) -> Option<i64> {
     let count_sql = format!(
         "SELECT COUNT(*) FROM ({}) AS _crablite_count",
@@ -134,14 +144,25 @@ pub async fn execute_query(
         let limit = payload.limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
         let offset = payload.offset.unwrap_or(0).max(0);
         let paged_sql = format!("SELECT * FROM ({}) AS _crablite_sub LIMIT ? OFFSET ?", payload.sql.trim_end_matches(';'));
-        let result = sqlx::query(&paged_sql).bind(limit).bind(offset).fetch_all(pool).await;
+        let plan = sql_upper.split_whitespace().next() == Some("EXPLAIN");
+        let mut plan_total = None;
+        let result = if plan {
+            explain(pool, &payload.sql).await.map(|rows| {
+                plan_total = Some(rows.len() as i64);
+                rows.into_iter().skip(offset as usize).take(limit as usize).collect()
+            })
+        } else {
+            sqlx::query(&paged_sql).bind(limit).bind(offset).fetch_all(pool).await
+        };
         let execution_time = start.elapsed().as_secs_f64() * 1000.0;
 
         match result {
             Ok(rows) => {
+                let total_rows = match plan_total {
+                    Some(count) => Some(count),
+                    None => count_total_rows(pool, &payload.sql).await,
+                };
                 if rows.is_empty() {
-                    // Still try to compute total for empty pages.
-                    let total_rows = count_total_rows(pool, &payload.sql).await;
                     return Json(QueryResponse {
                         columns: vec![],
                         column_types: vec![],
@@ -160,7 +181,6 @@ pub async fn execute_query(
 
                 // Use the helper function to map rows
                 let data: Vec<Vec<Value>> = rows.iter().map(serialize_row).collect();
-                let total_rows = count_total_rows(pool, &payload.sql).await;
 
                 Json(QueryResponse {
                     columns,
@@ -220,5 +240,22 @@ pub async fn execute_query(
                 })
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn query_plan_does_not_execute_writes() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE items (id INTEGER PRIMARY KEY); INSERT INTO items VALUES(1)")
+            .execute(&pool).await.unwrap();
+        let plan = explain(&pool, "EXPLAIN QUERY PLAN DELETE FROM items WHERE id = 1;").await.unwrap();
+        assert!(!plan.is_empty());
+        assert!(explain(&pool, "EXPLAIN QUERY PLAN SELECT 1; DELETE FROM items").await.is_err());
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM items").fetch_one(&pool).await.unwrap();
+        assert_eq!(count, 1);
     }
 }
