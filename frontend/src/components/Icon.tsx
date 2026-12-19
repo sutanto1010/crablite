@@ -32,6 +32,9 @@ import save from "@material-symbols/svg-400/outlined/save.svg?raw";
 import schema from "@material-symbols/svg-400/outlined/schema.svg?raw";
 import search from "@material-symbols/svg-400/outlined/search.svg?raw";
 import settingsEthernet from "@material-symbols/svg-400/outlined/settings_ethernet.svg?raw";
+import tabClose from "@material-symbols/svg-400/outlined/tab_close.svg?raw";
+import tabCloseInactive from "@material-symbols/svg-400/outlined/tab_close_inactive.svg?raw";
+import tabCloseRight from "@material-symbols/svg-400/outlined/tab_close_right.svg?raw";
 import table from "@material-symbols/svg-400/outlined/table.svg?raw";
 import tableRows from "@material-symbols/svg-400/outlined/table_rows.svg?raw";
 import terminal from "@material-symbols/svg-400/outlined/terminal.svg?raw";
@@ -71,6 +74,9 @@ const icons: Record<string, string> = {
   schema,
   search,
   settings_ethernet: settingsEthernet,
+  tab_close: tabClose,
+  tab_close_inactive: tabCloseInactive,
+  tab_close_right: tabCloseRight,
   table,
   table_rows: tableRows,
   terminal,

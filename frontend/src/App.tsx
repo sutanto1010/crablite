@@ -53,6 +53,7 @@ const Shell: Component = (props: any) => {
     }
 
     const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof Element && e.target.closest('[role="menu"]')) return;
       if (e.key === "Escape" && !e.defaultPrevented) {
         if (paletteOpen()) setPaletteOpen(false);
         else if (!wideLayout() && explorerOpen()) setExplorerOpen(false);

@@ -564,11 +564,15 @@ export const removeSavedQuery = async (id: number) => {
     void fetchSavedTags();
 };
 
-export const updateActiveTab = (patch: Partial<QueryTab>) => {
-    const id = activeTabId();
-    if (patch.sql !== undefined && patch.sql !== activeTab().sql) patch = { preview: undefined, ...patch };
-    setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+export const updateTab = (id: string, patch: Partial<QueryTab>) => {
+    setTabs((prev) => prev.map((t) => {
+        if (t.id !== id) return t;
+        const edited = patch.sql !== undefined && patch.sql !== t.sql;
+        return { ...t, ...(edited && { preview: undefined }), ...patch };
+    }));
 };
+
+export const updateActiveTab = (patch: Partial<QueryTab>) => updateTab(activeTabId(), patch);
 
 export const addTab = (sql = "", name?: string) => {
     const existing = new Set(tabs().map((t) => t.name));
@@ -581,18 +585,17 @@ export const addTab = (sql = "", name?: string) => {
     });
 };
 
-export const closeTab = (id: string) => {
-    const prev = tabs();
-    if (prev.length === 1) {
-        const next = defaultTab();
-        batch(() => { setTabs([next]); setActiveTabId(next.id); });
-        return;
-    }
-    const next = prev.filter((t) => t.id !== id);
-    if (next.length === prev.length) return;
+export const closeTabs = (ids: string[], fallbackId?: string) => {
+    const closing = new Set(ids);
+    const next = tabs().filter(tab => !closing.has(tab.id));
+    if (next.length === tabs().length) return;
+    if (!next.length) next.push(defaultTab());
     batch(() => {
         setTabs(next);
-        if (id === activeTabId()) setActiveTabId(next[next.length - 1].id);
+        if (closing.has(activeTabId())) {
+            const fallback = next.find(tab => tab.id === fallbackId) ?? next[next.length - 1];
+            setActiveTabId(fallback.id);
+        }
     });
 };
 
@@ -603,7 +606,7 @@ export const runQuery = async (sqlOverride?: string, pageOverride?: number) => {
     if (!source || !sql || isQuerying() || isConnecting()) return;
     const setResult = (result: QueryResult) => {
         if (connection() !== source) return;
-        setTabs((prev) => prev.map((item) => item.id === tab.id ? { ...item, result, executedSql: sql } : item));
+        updateTab(tab.id, { result, executedSql: sql });
     };
     const pageSize = tab.pageSize;
     const page = pageOverride ?? 1;

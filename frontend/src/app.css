@@ -438,8 +438,17 @@
   .query-tab {
     @apply flex h-full max-w-52 min-w-32 shrink-0 items-center gap-3 border-r px-3 text-[13px] text-muted-foreground;
   }
-  .query-tab:hover { @apply bg-background; }
+  .query-tab:hover, .query-tab[data-expanded] { @apply bg-background; }
   .query-tab[aria-selected=true] { @apply bg-card font-medium text-foreground; box-shadow: inset 0 2px var(--primary); }
+  .tab-menu {
+    @apply z-50 w-52 overflow-y-auto rounded-md border bg-popover p-1 text-[13px] text-popover-foreground shadow-lg outline-none;
+    max-height: var(--kb-popper-content-available-height);
+  }
+  .tab-menu [role=menuitem] {
+    @apply flex cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 outline-none select-none;
+  }
+  .tab-menu [data-highlighted] { @apply bg-accent text-accent-foreground; }
+  .tab-menu [data-disabled] { @apply cursor-default opacity-45; }
   .query-actions { @apply flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b px-2; }
   .splitter {
     @apply relative z-10 h-1 shrink-0 cursor-row-resize touch-none border-y bg-background hover:bg-primary focus:bg-primary;

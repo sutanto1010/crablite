@@ -1,5 +1,6 @@
-import { Component, For, Show, createEffect, createSignal } from "solid-js";
+import { Component, Show, createSignal } from "solid-js";
 import { A } from "@solidjs/router";
+import QueryTabs, { renameTab } from "../components/QueryTabs";
 import QueryEditor from "../components/QueryEditor";
 import QueryPanel from "../components/QueryPanel";
 import RedisResult from "../components/RedisResult";
@@ -7,7 +8,7 @@ import DataGrid from "../components/DataGrid";
 import EngineIcon from "../components/EngineIcon";
 import Icon from "../components/Icon";
 import {
-  isRedis, tabs, activeTabId, setActiveTabId, addTab, closeTab, updateActiveTab, activeTab,
+  isRedis, activeTabId, updateActiveTab, activeTab,
   runQuery, isQuerying, setIsSaveModalOpen, panel, setPanel, connection, currentDbPath,
   isConnecting, pushToast,
 } from "../lib/store";
@@ -19,11 +20,6 @@ const QueryPage: Component = () => {
   const run = () => runQuery(statement());
   const resize = (value: number) => setHeight(Math.min(80, Math.max(10, Math.round(value))));
   let split!: HTMLDivElement;
-  let tabBar!: HTMLDivElement;
-  createEffect(() => {
-    activeTabId();
-    queueMicrotask(() => tabBar.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }));
-  });
 
   const explain = () => {
     const sql = statement().replace(/;$/, "");
@@ -36,22 +32,7 @@ const QueryPage: Component = () => {
   return (
     <div class="flex min-h-0 min-w-0 flex-1">
       <div class="flex min-w-0 flex-1 flex-col bg-card">
-        <div class="query-tabs" role="tablist" aria-label="Query tabs" ref={tabBar}>
-          <For each={tabs()}>{tab => (
-            <div role="tab" aria-selected={tab.id === activeTabId()} class="query-tab" title={tab.name}>
-              <button class="flex min-w-0 flex-1 items-center gap-2 self-stretch" onClick={() => setActiveTabId(tab.id)} aria-label={tab.name}>
-                <Icon name={tab.preview ? (isRedis() ? "key" : "table") : (isRedis() ? "terminal" : "code")}
-                  class={`size-4 ${tab.preview ? "text-success" : "text-primary"}`} />
-                <span class="truncate">{tab.name}</span>
-              </button>
-              <button class="flex rounded p-0.5 hover:bg-accent" onClick={() => closeTab(tab.id)}
-                aria-label={`Close ${tab.name}`} title="Close tab">
-                <Icon name="close" class="size-3.5" />
-              </button>
-            </div>
-          )}</For>
-          <button class="tool mx-1 shrink-0" onClick={() => addTab()} aria-label="New query tab" title="New tab"><Icon name="add" class="size-4" /></button>
-        </div>
+        <QueryTabs />
         <div class="query-actions">
           <button class="tool text-success" onClick={run} title="Run (Ctrl+Enter)" disabled={isQuerying() || isConnecting() || !statement()}>
             <Icon name="play_arrow" filled class="size-[19px]" />
@@ -66,10 +47,7 @@ const QueryPage: Component = () => {
           <button class="tool" title="Save query (Ctrl+S)" aria-label="Save" onClick={() => setIsSaveModalOpen(true)} disabled={!activeTab().sql.trim()}>
             <Icon name="save" class="size-[17px] text-primary" /><span class="hidden sm:inline">Save</span>
           </button>
-          <button class="tool" title="Rename tab" aria-label="Rename tab" onClick={() => {
-            const name = window.prompt("Rename tab", activeTab().name);
-            if (name?.trim()) updateActiveTab({ name: name.trim() });
-          }}><Icon name="edit" class="size-4" /></button>
+          <button class="tool" title="Rename tab" aria-label="Rename tab" onClick={() => renameTab(activeTab())}><Icon name="edit" class="size-4" /></button>
           <A href="/databases" class="ml-auto flex min-w-0 items-center gap-1.5 px-2 text-xs font-medium" title={currentDbPath()}>
             <EngineIcon kind={connection()!.kind} class="size-4" />
             <span class="max-w-60 truncate">{currentDbPath()}</span>
