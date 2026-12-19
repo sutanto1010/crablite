@@ -19,10 +19,7 @@
         }
       },
       "cwd": "${workspaceFolder}/backend",
-      "env": {
-        "RUST_LOG": "debug",
-        "PORT": "3000"
-      }
+      "envFile": "${workspaceFolder}/backend/.env"
     },
     {
       "name": "Frontend (Vite)",

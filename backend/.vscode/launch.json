@@ -14,10 +14,7 @@
       },
       "args": [],
       "cwd": "${workspaceFolder}",
-      "env": {
-        "RUST_LOG": "debug",
-        "PORT": "3000"
-      }
+      "envFile": "${workspaceFolder}/.env"
     }
   ]
 }
