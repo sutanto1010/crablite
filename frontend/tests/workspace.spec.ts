@@ -230,3 +230,152 @@ test("tab menu supports keyboard navigation and outside dismissal", async ({ pag
   await page.getByLabel("SQL editor").click();
   await expect(menu).toBeHidden();
 });
+
+test("reopening the workspace restores all open SQLite connections", async ({ page, context }) => {
+  await login(page);
+  await createFile(page, "first");
+  await page.getByRole("link", { name: "New connection" }).click();
+  await createFile(page, "second");
+  await page.close();
+  const reopened = await context.newPage();
+  await reopened.goto(origin);
+  await expect(reopened.getByLabel("SQL editor")).toBeVisible();
+  await expect(reopened.getByLabel("Disconnect first.db")).toBeVisible({ timeout: 1500 });
+  await expect(reopened.getByLabel("Disconnect second.db")).toBeVisible();
+});
+
+test("reopening a Redis workspace keeps the active console and its draft", async ({ page, context }) => {
+  const url = process.env.CRABLITE_TEST_REDIS_URL;
+  test.skip(!url, "Requires a disposable Redis instance");
+  await login(page);
+  await page.getByRole("button", { name: /Redis Key/ }).click();
+  await page.getByLabel("Redis URL").fill(url!);
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const redisEditor = page.getByLabel("Redis command");
+  const saved = page.waitForResponse(response => response.url().endsWith("/api/open-tabs") && response.request().method() === "PUT");
+  await redisEditor.fill("DBSIZE");
+  await saved;
+  await redisEditor.fill("PING");
+  await page.close();
+  const reopened = await context.newPage();
+  await reopened.goto(origin);
+  await expect(reopened.getByLabel("Redis command")).toHaveText("PING", { timeout: 2000 });
+  await expect(reopened.getByText("Run a Redis command")).toBeVisible();
+  if (!url!.includes("@")) {
+    const id = await reopened.evaluate(() => sessionStorage.getItem("connection-id")!);
+    const response = await context.request.delete(origin + "/api/connection", { headers: { "x-connection-id": id } });
+    expect(response.ok()).toBe(true);
+    await reopened.reload();
+    await expect(reopened.getByLabel("Redis command")).toHaveText("PING");
+    await expect(reopened.getByText("Run a Redis command")).toBeVisible();
+  }
+});
+
+test("expired connection IDs reopen the right files and respect disconnects", async ({ page, context }) => {
+  await login(page);
+  await createFile(page, "archive");
+  await page.getByRole("link", { name: "New connection" }).click();
+  await createFile(page, "current");
+  const first = page.getByLabel("Disconnect archive.db");
+  const second = page.getByLabel("Disconnect current.db");
+  await page.getByTitle("archive.db", { exact: true }).first().click();
+  await expect(page.getByLabel("Status bar")).toContainText("archive.db");
+  await page.getByLabel("SQL editor").fill("SELECT 81");
+  const ids = await page.evaluate(() => JSON.parse(localStorage["crablite:workspace"]).connections.map((item: { id: string }) => item.id));
+  for (const id of ids) {
+    const response = await context.request.delete(origin + "/api/connection", { headers: { "x-connection-id": id } });
+    expect(response.ok()).toBe(true);
+  }
+  await page.reload();
+  await expect(page.getByLabel("SQL editor")).toHaveText("SELECT 81");
+  await expect(first).toBeVisible();
+  await expect(second).toBeVisible();
+  await second.click();
+  await page.reload();
+  await expect(first).toBeVisible();
+  await expect(second).toHaveCount(0);
+});
+
+test("expired Redis logins keep only the address for reconnection", async ({ page }) => {
+  await login(page);
+  const name = "rediss://cache.example.test:6380/3";
+  const password = randomUUID();
+  let attempts = 0;
+  await page.route("**/api/connect", route => {
+    attempts++;
+    return route.fulfill({ json: { id: randomUUID(), kind: "redis", name } });
+  });
+  await page.route("**/api/redis/keys", route => route.fulfill({ json: { cursor: "0", keys: [] } }));
+  await page.getByRole("button", { name: /Redis Key/ }).click();
+  await page.getByLabel("Redis URL").fill(name.replace("://", `://reader:${password}@`));
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByLabel("Redis command")).toBeVisible();
+  const storedSecret = await page.evaluate(value => JSON.stringify([localStorage, sessionStorage]).includes(value), password);
+  expect(storedSecret).toBe(false);
+  await page.reload();
+  await page.getByRole("button", { name: /Redis Key/ }).click();
+  expect(attempts).toBe(1);
+  await page.getByRole("button", { name: "Host and port" }).click();
+  await page.getByLabel("Password", { exact: true }).fill(randomUUID());
+  await page.getByRole("button", { name: `Use ${name}` }).click();
+  await expect(page.getByLabel("Host", { exact: true })).toHaveValue("cache.example.test");
+  await expect(page.getByLabel("Port", { exact: true })).toHaveValue("6380");
+  await expect(page.getByLabel("Database", { exact: true })).toHaveValue("3");
+  await expect(page.getByLabel("Use TLS")).toBeChecked();
+  await expect(page.getByLabel("Password", { exact: true })).toHaveValue("");
+  await page.getByRole("button", { name: `Remove connection ${name}` }).click();
+  await page.reload();
+  await page.getByRole("button", { name: /Redis Key/ }).click();
+  await expect(page.getByRole("button", { name: `Use ${name}` })).toHaveCount(0);
+});
+
+test("disconnect and logout keep saved connections until explicitly removed", async ({ page }) => {
+  await login(page);
+  await createFile(page, "remember");
+  const sidebar = page.getByRole("complementary", { name: "Connections" });
+  await sidebar.getByLabel("Disconnect remember.db").click();
+  const removeFile = sidebar.getByLabel("Remove connection remember.db");
+  await expect(removeFile).toBeVisible({ timeout: 2000 });
+  const name = "redis://cache.example.test:6379/2";
+  await page.route("**/api/connect", route => route.fulfill({ json: { id: randomUUID(), kind: "redis", name } }));
+  await page.route("**/api/redis/keys", route => route.fulfill({ json: { cursor: "0", keys: [] } }));
+  await page.getByRole("button", { name: /Redis Key/ }).click();
+  await page.getByLabel("Redis URL").fill(name);
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(sidebar.getByLabel(`Disconnect ${name}`)).toBeVisible();
+  await page.getByLabel("Log out").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(removeFile).toHaveCount(0);
+  await login(page);
+  await expect(removeFile).toBeVisible();
+  await expect(sidebar.getByLabel(`Disconnect ${name}`)).toHaveCount(0);
+  await sidebar.getByTitle(`Open ${name}`).click();
+  await expect(page.getByLabel("Host", { exact: true })).toHaveValue("cache.example.test");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await sidebar.getByLabel(`Disconnect ${name}`).click();
+  await sidebar.getByLabel(`Remove connection ${name}`).click();
+  await removeFile.click();
+  await page.reload();
+  await expect(sidebar.getByTitle("Open remember.db")).toBeVisible();
+  await expect(removeFile).toHaveCount(0);
+  await expect(sidebar.getByTitle(`Open ${name}`)).toHaveCount(0);
+  await page.getByRole("button", { name: /Redis Key/ }).click();
+  await expect(page.getByRole("button", { name: `Use ${name}` })).toHaveCount(0);
+});
+
+test("existing connections from the previous browser format become saved entries", async ({ page }) => {
+  await login(page);
+  await createFile(page, "legacy");
+  await page.evaluate(() => {
+    const id = sessionStorage.getItem("connection-id");
+    sessionStorage.setItem("sessions", JSON.stringify([id]));
+    sessionStorage.setItem("sqlite-path", "legacy.db");
+    localStorage.setItem("last-db-file", "legacy.db");
+    sessionStorage.removeItem("crablite:workspace");
+    localStorage.removeItem("crablite:workspace");
+    localStorage.removeItem("crablite:connections");
+  });
+  await page.reload();
+  await page.getByLabel("Disconnect legacy.db").click();
+  await expect(page.getByLabel("Remove connection legacy.db")).toBeVisible({ timeout: 1500 });
+});

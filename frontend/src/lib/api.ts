@@ -246,6 +246,8 @@ export const getHealth = async (): Promise<HealthResult> => {
     return await res.json();
 };
 
+export class ConnectionUnavailable extends Error {}
+
 const request = async <T>(path: string, apiKey: string, onUnauthorized: () => void, body?: unknown, id = connectionId()): Promise<T> => {
     const res = await fetch(`./api/${path}`, {
         method: body === undefined ? "GET" : "POST",
@@ -254,6 +256,7 @@ const request = async <T>(path: string, apiKey: string, onUnauthorized: () => vo
         body: JSON.stringify(body),
     });
     await handleResponse(res, onUnauthorized);
+    if (path === "connection" && res.status === 409) throw new ConnectionUnavailable(await res.text());
     if (!res.ok) throw new Error(await res.text());
     return res.json();
 };

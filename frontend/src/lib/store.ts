@@ -1,5 +1,6 @@
 import { batch, createSignal, createMemo } from "solid-js";
 import * as api from "./api";
+import { loadWorkspace, saveWorkspace, restoreSession, rememberConnection, type RememberedConnection } from "./workspace";
 import { engines } from "./engines";
 
 export type QueryResult = api.QueryResult;
@@ -42,7 +43,7 @@ export const applyTheme = (value: "light" | "dark") => {
 
 export const [connection, setConnection] = createSignal<api.Connection | null>(null);
 export const engine = () => engines[connection()?.kind ?? "sqlite"];
-const [sessions, setSessions] = createSignal<api.Connection[]>([]);
+const [sessions, setSessions] = createSignal<RememberedConnection[]>([]);
 export { sessions };
 export const [explorerOpen, setExplorerOpen] = createSignal(window.matchMedia("(min-width: 48rem)").matches);
 export const [panel, setPanel] = createSignal<"history" | "assistant" | null>(null);
@@ -67,7 +68,7 @@ const defaultTab = (): QueryTab => ({ id: uid(), name: `${engine().editor} 1`, s
 
 // --- Persistent tabs (localStorage, scoped per DB) ---
 type PersistedTab = { id: string; name: string; sql: string };
-type PersistedState = { v: 1; tabs: PersistedTab[]; activeTabId: string };
+type PersistedState = { v: 1; tabs: PersistedTab[]; activeTabId: string; pending?: string };
 
 const MAX_PERSISTED_TABS = 20;
 const MAX_SQL_CHARS = 100_000;
@@ -90,7 +91,7 @@ const sanitizePersisted = (raw: unknown): PersistedState | null => {
     }
     if (tabs.length === 0) return null;
     const activeTabId = typeof parsed.activeTabId === "string" && seen.has(parsed.activeTabId) ? parsed.activeTabId : tabs[0].id;
-    return { v: 1, tabs, activeTabId };
+    return { v: 1, tabs, activeTabId, pending: typeof parsed.pending === "string" ? parsed.pending : undefined };
 };
 
 const loadTabsForDb = (dbPath: string): PersistedState | null => {
@@ -112,6 +113,9 @@ const [activeTabIdSignal, _setActiveTabId] = createSignal<string>(tabsSignal()[0
 export const tabs = tabsSignal;
 export const activeTabId = activeTabIdSignal;
 
+// A window may close between the local write and the debounced server save.
+// Only the matching server acknowledgement can mark that draft as synced.
+const pendingTabs = new Map<string, string>();
 let persistTimer: number | undefined;
 let serverPersistTimer: number | undefined;
 const buildServerPayload = () => {
@@ -136,7 +140,7 @@ const writePersistNow = () => {
         const key = tabsKey(currentDbPath());
         const { tabs: payloadTabs, activeTabId: payloadActive } = buildServerPayload();
         if (!payloadActive) return;
-        const payload: PersistedState = { v: 1, tabs: payloadTabs, activeTabId: payloadActive };
+        const payload: PersistedState = { v: 1, tabs: payloadTabs, activeTabId: payloadActive, pending: pendingTabs.get(currentDbPath()) };
         localStorage.setItem(key, JSON.stringify(payload));
     } catch {
         // Quota or private-mode failures should never break the editor.
@@ -149,14 +153,22 @@ const saveTabsToServerNow = async (dbPath?: string) => {
         if (!key || !targetDb) return;
         const { tabs: payloadTabs, activeTabId: payloadActive } = buildServerPayload();
         if (!payloadActive || payloadTabs.length === 0) return;
-        // Don't push a pristine empty tab over real server state on boot;
-        // server fetch first will populate, then edits push.
+        const pending = pendingTabs.get(targetDb);
+        if (!pending) return;
         await api.saveOpenTabs(targetDb, payloadTabs, payloadActive, key, onUnauthorized);
+        if (pendingTabs.get(targetDb) !== pending) return;
+        pendingTabs.delete(targetDb);
+        const local = loadTabsForDb(targetDb);
+        if (local?.pending === pending) {
+            delete local.pending;
+            localStorage.setItem(tabsKey(targetDb), JSON.stringify(local));
+        }
     } catch {
         // Offline / server errors must never break editing; localStorage remains source of truth.
     }
 };
 const schedulePersist = () => {
+    pendingTabs.set(currentDbPath(), uid());
     window.clearTimeout(persistTimer);
     persistTimer = window.setTimeout(writePersistNow, 250);
     window.clearTimeout(serverPersistTimer);
@@ -226,9 +238,12 @@ export const restoreTabsForDb = (dbPath: string) => {
         _setTabs([fresh]);
         _setActiveTabId(fresh.id);
     }
-    // Reconcile with server in background so another computer's tabs restore here.
-    // Server wins when it has real content; local unsaved content is preserved otherwise.
-    void syncTabsFromServer(dbPath);
+    if (persisted?.pending) {
+        pendingTabs.set(dbPath, persisted.pending);
+        void saveTabsToServerNow(dbPath);
+    } else {
+        void syncTabsFromServer(dbPath);
+    }
 };
 
 export const syncTabsFromServer = async (dbPath?: string): Promise<boolean> => {
@@ -261,16 +276,11 @@ export const syncTabsFromServer = async (dbPath?: string): Promise<boolean> => {
     return true;
 };
 
-// Only opaque session IDs survive reload. Keep drafts and results in memory
-// on switches so a slow metadata write cannot replace more recent edits.
+// Keep drafts and results in memory on switches so a slow metadata write
+// cannot replace more recent edits.
 const suspended = new Map<string, {
     tabs: QueryTab[]; active: string; history: ReturnType<typeof queryHistory>; table: string | null;
 }>();
-
-const remember = (list: api.Connection[]) => {
-    setSessions(list);
-    sessionStorage.setItem("sessions", JSON.stringify(list.map((session) => session.id)));
-};
 
 const activate = (next: api.Connection | null) => {
     const previous = connection();
@@ -284,13 +294,7 @@ const activate = (next: api.Connection | null) => {
     if (next) suspended.delete(next.id);
     if (next) sessionStorage.setItem("connection-id", next.id);
     else sessionStorage.removeItem("connection-id");
-    if (next?.kind === "sqlite") {
-        sessionStorage.setItem("sqlite-path", next.name);
-        localStorage.setItem("last-db-file", next.name);
-    } else {
-        sessionStorage.removeItem("sqlite-path");
-        localStorage.removeItem("last-db-file");
-    }
+    saveWorkspace(sessions(), next?.id ?? null);
     batch(() => {
         setConnection(next);
         setPanel(null);
@@ -325,9 +329,10 @@ const activate = (next: api.Connection | null) => {
 
 export const disconnectDatabase = (target = connection()) => {
     if (!target) return;
-    remember(sessions().filter((session) => session.id !== target.id));
+    setSessions(sessions().filter((session) => session.id !== target.id));
     suspended.delete(target.id);
     if (target.id === connection()?.id) activate(null);
+    else saveWorkspace(sessions(), api.connectionId());
     void api.disconnect(apiKey(), target.id).catch(() => {});
 };
 
@@ -338,6 +343,7 @@ export const disconnectFile = (path: string) => {
 
 export const logoutUser = async () => {
     sessions().forEach(disconnectDatabase);
+    saveWorkspace([], null);
     setDbFiles([]);
     localStorage.removeItem("api_key");
     setApiKey("");
@@ -377,13 +383,17 @@ export const connectDatabase = async (target?: api.ConnectionTarget | api.Connec
             ? await api.connectDb(target, apiKey(), onUnauthorized)
             : await api.currentConnection(apiKey(), onUnauthorized, existing?.id);
         if (!apiKey()) return;
+        rememberConnection(next);
         const replaced = sessions().find((item) => item.name === next.name && item.id !== next.id);
         if (replaced) disconnectDatabase(replaced);
-        if (!sessions().some((session) => session.id === next.id)) remember([...sessions(), next]);
+        if (!sessions().some((session) => session.id === next.id)) {
+            const needsCredentials = target?.kind === "redis" && "url" in target && target.url.includes("@");
+            setSessions([...sessions(), { ...next, needsCredentials }]);
+        }
         if (next.id !== connection()?.id) activate(next);
         await Promise.all([isSQLite() && fetchTables(), fetchSavedQueries()]);
     } catch (error: any) {
-        if (existing && error.message.includes("Connection unavailable")) disconnectDatabase(existing);
+        if (existing && error instanceof api.ConnectionUnavailable) disconnectDatabase(existing);
         throw error;
     } finally {
         setIsConnecting(false);
@@ -391,36 +401,32 @@ export const connectDatabase = async (target?: api.ConnectionTarget | api.Connec
 };
 
 export const restoreConnection = async () => {
-    // A stale id can only reopen this tab's own SQLite file. Another
-    // window may have since changed the last file in localStorage.
-    const session = api.connectionId();
-    const path = session ? sessionStorage.getItem("sqlite-path") : localStorage.getItem("last-db-file");
-    let ids: unknown;
-    try { ids = JSON.parse(sessionStorage.getItem("sessions") || "[]"); } catch {}
-    if (Array.isArray(ids) && ids.length) {
-        const live = await Promise.all(ids.slice(-32).filter(id => typeof id === "string").map(id =>
-            api.currentConnection(apiKey(), onUnauthorized, id).catch(() => null)));
-        if (!apiKey()) return;
-        remember(live.filter((item): item is api.Connection => !!item));
-    }
-    if (session) {
-        try {
-            await connectDatabase();
-            return;
-        } catch (error: any) {
-            if (error.message === "Unauthorized") return;
-            sessionStorage.removeItem("connection-id");
-            if (!path) pushToast("error", error.message);
-        }
-    }
-    if (path) {
-        try {
-            await connectDatabase({ kind: "sqlite", path });
-        } catch (error: any) {
-            if (error.message === "Unauthorized") return;
-            localStorage.removeItem("last-db-file");
-            pushToast("error", error.message);
-        }
+    const key = apiKey();
+    if (!key || isConnecting()) return;
+    setIsConnecting(true);
+    try {
+        const { connections, active } = loadWorkspace();
+        const results = await Promise.allSettled(connections.map(item => restoreSession(item, key, onUnauthorized)));
+        if (key !== apiKey() || isAuthModalOpen()) return;
+        const live: RememberedConnection[] = [];
+        let selected: RememberedConnection | null = null;
+        results.forEach((result, i) => {
+            const previous = connections[i];
+            if (result.status === "fulfilled" && result.value) {
+                live.push(result.value);
+                rememberConnection(result.value);
+                if (previous.id === active) selected = result.value;
+            } else if (previous.kind === "redis") {
+                pushToast("error", `Select ${previous.name} in Saved connections to reconnect.`);
+            } else if (result.status === "rejected") {
+                pushToast("error", result.reason.message || "Could not restore connection");
+            }
+        });
+        setSessions(live);
+        activate(selected);
+        if (selected) await Promise.all([isSQLite() && fetchTables(), fetchSavedQueries()]);
+    } finally {
+        setIsConnecting(false);
     }
 };
 

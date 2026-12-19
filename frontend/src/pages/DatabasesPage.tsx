@@ -1,5 +1,6 @@
-import { Component, For, Show, createSignal } from "solid-js";
-import { useNavigate } from "@solidjs/router";
+import { Component, For, Show, createEffect, createSignal } from "solid-js";
+import { useLocation, useNavigate } from "@solidjs/router";
+import { renameSavedFile, savedConnections } from "../lib/workspace";
 import * as api from "../lib/api";
 import { engineKinds, engines } from "../lib/engines";
 import RedisConnectionForm from "../components/RedisConnectionForm";
@@ -34,6 +35,10 @@ const formatSize = (bytes: number) => {
 const DatabasesPage: Component = () => {
   const navigate = useNavigate();
   const [engine, setEngine] = createSignal<api.Connection["kind"]>(connection()?.kind ?? "sqlite");
+  const location = useLocation<{ redisAddress?: string }>();
+  const redisAddress = () => apiKey() && savedConnections().find(item =>
+    item.kind === "redis" && item.name === location.state?.redisAddress)?.name;
+  createEffect(() => { if (redisAddress()) setEngine("redis"); });
   const [filter, setFilter] = createSignal("");
   const [newName, setNewName] = createSignal("");
   const [creating, setCreating] = createSignal(false);
@@ -101,7 +106,9 @@ const DatabasesPage: Component = () => {
     }
     setBusy(from);
     try {
-      await api.renameDbFile(from, to.endsWith(".db") ? to : `${to}.db`, apiKey());
+      const path = to.endsWith(".db") ? to : `${to}.db`;
+      await api.renameDbFile(from, path, apiKey());
+      renameSavedFile(from, path);
       disconnectFile(from);
       setRenaming(null);
       await fetchDbFiles();
@@ -162,7 +169,7 @@ const DatabasesPage: Component = () => {
           </For>
         </div>
         <Show when={engine() === "redis"}>
-          <RedisConnectionForm connect={url => void connect({ kind: "redis", url })} />
+          <RedisConnectionForm address={redisAddress()} connect={url => void connect({ kind: "redis", url })} />
         </Show>
         <Show when={engine() === "sqlite"}>
           <div class="flex flex-wrap items-center gap-2">

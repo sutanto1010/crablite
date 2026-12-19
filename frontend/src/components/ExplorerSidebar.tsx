@@ -6,6 +6,7 @@ import {
   sessions, setExplorerOpen, setIsAuthModalOpen, wideLayout, activeTab, quoteIdentifier,
 } from "../lib/store";
 import { fetchTableSchema, type Connection, type SchemaObject } from "../lib/api";
+import { removeConnection, savedConnections } from "../lib/workspace";
 import EngineIcon from "./EngineIcon";
 import RedisExplorer from "./RedisExplorer";
 import Icon from "./Icon";
@@ -96,8 +97,11 @@ const ExplorerSidebar: Component = () => {
   const [search, setSearch] = createSignal("");
   const [collapsed, setCollapsed] = createSignal("");
   const filter = () => search().trim().toLowerCase();
+  const saved = createMemo(() => apiKey() ? savedConnections().filter(item =>
+    !sessions().some(session => session.name === item.name) && item.name.toLowerCase().includes(filter())) : []);
   const files = createMemo(() => dbFiles().filter(file =>
-    !sessions().some(item => item.name === file.path) && file.path.toLowerCase().includes(filter())));
+    !sessions().some(item => item.name === file.path) &&
+    !saved().some(item => item.name === file.path) && file.path.toLowerCase().includes(filter())));
 
   async function open(target: Connection | { kind: "sqlite"; path: string }) {
     try {
@@ -158,6 +162,27 @@ const ExplorerSidebar: Component = () => {
             </Show>
           );
         }}</For>
+        <Show when={saved().length}>
+          <p class="px-2 pt-4 pb-1 text-[11px] font-semibold text-muted-foreground">Saved connections</p>
+          <For each={saved()}>{item =>
+            <div class="tree-row group">
+              <button class="flex min-w-0 flex-1 items-center gap-1.5" title={`Open ${item.name}`} disabled={isConnecting()}
+                onClick={() => {
+                  if (item.kind === "sqlite") return open({ kind: "sqlite", path: item.name });
+                  navigate("/databases", { state: { redisAddress: item.name } });
+                  hideDrawer();
+                }}>
+                <Icon name="chevron_right" class="size-4" /><EngineIcon kind={item.kind} />
+                <span class="truncate">{item.name}</span>
+              </button>
+              <button class="opacity-50 hover:text-destructive hover:opacity-100" disabled={isConnecting()}
+                aria-label={`Remove connection ${item.name}`} title="Remove from saved connections"
+                onClick={() => removeConnection(item.name)}>
+                <Icon name="delete" class="size-4" />
+              </button>
+            </div>
+          }</For>
+        </Show>
         <Show when={files().length}>
           <p class="px-2 pt-4 pb-1 text-[11px] font-semibold text-muted-foreground">SQLite files</p>
           <For each={files()}>{file =>
@@ -166,7 +191,7 @@ const ExplorerSidebar: Component = () => {
             </button>
           }</For>
         </Show>
-        <Show when={!sessions().length && !files().length}>
+        <Show when={!sessions().length && !saved().length && !files().length}>
           <p class="p-3 text-xs text-muted-foreground">{filter() ? "No matching files" : "No open connections"}</p>
         </Show>
       </div>

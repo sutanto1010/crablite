@@ -14,10 +14,10 @@ Crablite is a lightweight, self-hosted web workspace for **SQLite and Redis**. O
 
 ### Workspace
 
-- **Connections** — Search files and database objects in the sidebar. Green dots mark open connections. The highlighted connection receives your queries and commands.
+- **Connections** — Crablite remembers each connection in this browser until you remove it. Green dots mark live connections. Select a disconnected entry under **Saved connections** to reconnect.
 - **Editor tabs** — Preview a table, view, or Redis key in its own tab. Edit a preview to keep it as a draft. Right-click a tab or press `Shift+F10` to rename, duplicate, or close tabs.
 - **Saved queries** — Save SQL and Redis commands per database. Search by name or text, filter by tag, and sort by name, creation date, or last update. Open a saved query or history entry for review before running it.
-- **Session restore** — Reopen up to 20 tabs per database after a reload. Results and recent history stay in memory only.
+- **Session restore** — Reopen Crablite in the same browser to restore open connections, the active editor, and up to 20 tabs per database. Results and recent history stay in memory only.
 - **Keyboard shortcuts** — Open the command palette with `Ctrl+K`, run with `Ctrl+Enter`, and save with `Ctrl+S`. Use `Cmd` on macOS. The responsive layout supports light and dark themes.
 
 ### SQLite
@@ -155,7 +155,11 @@ TTL greeting
 
 The console supports common read and write commands against a standalone Redis server. It excludes server administration, scripts, transactions, blocking commands, and subscriptions. To change databases, reconnect with a different database number. The server needs permission to run `PING` for connection checks and `SCAN`, `TYPE`, and `TTL` for key browsing.
 
-Only the connection ID is kept in browser session storage for Redis. The server keeps up to 32 active workspace connections in memory and evicts the least recently used one when full. Re-enter the URL after a server restart or eviction. The submitted credentials are excluded from the database name. Editor contents, including command arguments, are saved in browser storage and Crablite's SQLite metadata database. Keep secrets out of the editor.
+Crablite remembers open connections in this browser using their IDs, SQLite paths, and Redis addresses without credentials. The server keeps up to 32 live connections in memory. After a server restart or eviction, Crablite tries to reopen existing SQLite files and Redis connections that used no credentials. If Redis requires a login, select the saved address and enter your credentials again.
+
+Disconnecting or logging out closes live sessions and keeps the saved list for your next login. To remove an entry, disconnect it and select **Remove from saved connections** in the sidebar. This leaves the SQLite file or Redis database, saved queries, and editor tabs intact.
+
+Editor contents, including command arguments, are saved in browser storage and Crablite's SQLite metadata database. Keep secrets out of the editor.
 
 ### Configuration
 
