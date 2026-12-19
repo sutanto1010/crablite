@@ -1,40 +1,83 @@
-<div align="center">
-  <img src="frontend/public/logo.png" width=256></img>
-  <p><strong>Crablite · A database workspace for SQLite and Redis</strong></p>
-</div>
+<p align="center">
+  <img src="frontend/public/logo.png" width="96" alt="Crablite logo">
+</p>
 
-# crablite
+# Crablite
 
-Crablite is a lightweight web tool for managing SQLite files and Redis databases. It uses Rust (Axum) and Solid.js.
+Crablite is a lightweight, self-hosted web workspace for **SQLite and Redis**. Open a SQLite file, run a query, then switch to Redis to check a cached value. Each connection keeps its own tabs, results, and recent commands while you work.
 
-Open **New connection** and choose **SQLite** or **Redis**. The workspace takes inspiration from [DBX](https://github.com/t8y2/dbx). Switch between open databases in **Connections** to return to each database’s tabs, results and history. The green dots mark open connections. The highlighted connection receives commands.
+[Get started](#usage) · [Features](#features) · [Screenshots](#screenshots) · [Configuration](#configuration) · [API](#api-overview)
 
-![SQLite editor, table tree, results grid and SQL assistant](doc/workspace-sqlite.png)
-
-![Redis hash preview and key browser in dark mode](doc/workspace-redis.png)
+![SQLite workspace showing a bookstore query, ten orders in the results grid, and the optional SQL assistant](doc/workspace-sqlite.png)
 
 ## Features
 
-- **Connections** — Search SQLite files and objects, expand tables to see columns and primary keys, and open table, view or Redis key previews in separate tabs. Disconnect with the × next to a connection.
-- **Redis console** — Scan keys by pattern, inspect types and expiration times, and switch between collection tables and raw replies. The key menu drafts commands for TTL changes, renames and deletion. Review and run each command explicitly.
-- **SQLite workspace** — Run the selected SQL or the whole editor, inspect a single statement with **Explain**, and drag the divider to resize the results. Double-click editable cells in single-table results with primary keys. Copy data or export CSV.
-- **SQL assistant** — Generate or fix SQLite SQL using an OpenAI-compatible provider. Choosing a table includes its schema and a sample row in the prompt. Open the response in a new tab to review it before execution.
-- **History** — Open recent statements in a new tab without executing them. Results and history live in memory. Up to 20 tabs per database and saved queries persist across reloads.
-- **Schema explorer**: Browse tables, views, indexes, and triggers, inspect per-table columns, foreign keys, indexes, triggers, and copy combined DDL.
-- **SQLite internals**: Curated database, connection, and engine PRAGMAs plus full `sqlite_schema` entries.
-- **Saved queries**: Per-database saved queries with name search and tags, stored in `.crablite_metadata.db` under `DB_DIR`.
-- **Database file management**: Recursively lists `.db` files under `DB_DIR`, supports create, upload (validates SQLite header, 256 MiB limit), rename, and delete.
-- **Authentication**: API-key login issues a signed HttpOnly session cookie (30 days); direct API/CLI calls can use the `x-api-key` header. Optional Cloudflare Turnstile CAPTCHA.
-- **Usability**: Command palette (`Ctrl+K`), run query (`Ctrl+Enter`), save query (`Ctrl+S`), light/dark themes, and responsive layout.
+### Workspace
+
+- **Connections** — Search files and database objects in the sidebar. Green dots mark open connections. The highlighted connection receives your queries and commands.
+- **Editor tabs** — Preview a table, view, or Redis key in its own tab. Edit a preview to keep it as a draft. Right-click a tab or press `Shift+F10` to rename, duplicate, or close tabs.
+- **Saved queries** — Save SQL and Redis commands per database. Search by name or text, filter by tag, and sort by name, creation date, or last update. Open a saved query or history entry for review before running it.
+- **Session restore** — Reopen up to 20 tabs per database after a reload. Results and recent history stay in memory only.
+- **Keyboard shortcuts** — Open the command palette with `Ctrl+K`, run with `Ctrl+Enter`, and save with `Ctrl+S`. Use `Cmd` on macOS. The responsive layout supports light and dark themes.
+
+### SQLite
+
+- **Query editor** — Run a selection or the entire editor, use table name completion, and inspect a query plan with **Explain**.
+- **Results** — Browse paginated rows, switch between table, JSON, and CSV views, or export a page or selected rows as CSV.
+- **Row editing** — Edit cells or delete selected rows in eligible single-table results that include the primary key. Duplicate rows when SQLite can assign a new integer primary key.
+- **Schema and internals** — Inspect columns, foreign keys, indexes, views, and triggers. Copy schema DDL or check PRAGMA values and `sqlite_schema` entries.
+- **File management** — Create, upload, rename, and delete `.db` files under `DB_DIR`. Crablite scans subdirectories and checks the SQLite header on uploads up to 256 MiB.
+- **Optional SQL assistant** — Generate or fix SQL with an OpenAI-compatible provider. Selecting a table sends its schema and a sample row with your prompt. Review the response in a new tab before you run it.
+
+### Redis
+
+- **Key explorer** — Scan by pattern, check types and expiration times, and preview strings, hashes, lists, sets, sorted sets, and streams.
+- **Console** — Run one command at a time and switch between collection tables and raw replies. The key menu drafts commands to set or remove an expiry, rename a key, or delete it. You decide when to run them.
+
+### Access
+
+Sign in with an API key to start a 30-day session with a signed HttpOnly cookie. API clients can use the `x-api-key` header. Cloudflare Turnstile is optional.
+
+## Screenshots
+
+### Redis key explorer
+
+Select a sorted set to see each member’s rank and score. The editor shows the exact command behind the preview.
+
+![Redis in dark mode showing the books:weekly sorted set with ten ranked titles and their scores](doc/workspace-redis.png)
+
+### Tab context menu
+
+Right-click a background tab without leaving your current query. Duplicate its text without running it, or close tabs to either side. Crablite asks for confirmation if closing a group of tabs would discard drafts.
+
+The tab menu landed after v26.12.1. [Build from source](#development) to try it on `master`.
+
+![Context menu on the customers tab while Recent orders remains active](doc/workspace-tabs.png)
+
+<details>
+<summary><strong>SQLite schema explorer</strong> — columns, foreign keys, and indexes</summary>
+
+![Orders table with foreign keys to books and customers and indexes on date and customer](doc/workspace-schema.png)
+
+</details>
+
+<details>
+<summary><strong>Saved queries</strong> — search, tags, and sorting</summary>
+
+![Six saved bookstore queries sorted by name with sales, inventory, and shipping tags](doc/workspace-saved.png)
+
+</details>
 
 ## Tech Stack
 
 - **Backend**: Rust, Axum, SQLx, redis-rs, Tokio
 - **Frontend**: Solid.js, Solid Router, Vite, TailwindCSS v4, CodeMirror, Kobalte
 
+The workspace design takes inspiration from [DBX](https://github.com/t8y2/dbx).
+
 ## Usage
 
-Using Docker is recommended.
+Choose a [prebuilt binary](#prebuilt-binary-linuxmacoswindows) from this repository or run the Docker image below. For the latest changes on `master`, [build from source](#development).
 
 ### Docker Run
 
