@@ -19,6 +19,12 @@ mod handlers;
 mod self_update;
 mod state;
 
+// Zig needs an explicit libunwind link for Rust's Windows ARM64 GNU/LLVM
+// panic handlers, even when rustc passes --unwindlib=libunwind.
+#[cfg(all(target_os = "windows", target_arch = "aarch64", target_abi = "llvm"))]
+#[link(name = "unwind")]
+unsafe extern "C" {}
+
 use handlers::{
     connect_db, correct_sql, create_saved_query, delete_db_file, delete_saved_query, execute_query,
     get_auth_config, get_database_schema, get_open_tabs, get_sqlite_internals, get_table_schema,

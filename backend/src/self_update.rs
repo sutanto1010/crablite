@@ -188,11 +188,6 @@ fn make_executable(p: &Path) -> Result<(), String> {
     std::fs::set_permissions(p, perms).map_err(|e| e.to_string())
 }
 
-#[cfg(not(unix))]
-fn make_executable(_p: &Path) -> Result<(), String> {
-    Ok(())
-}
-
 pub struct UpdateOptions {
     pub yes: bool,
     pub check_only: bool,
@@ -355,6 +350,7 @@ async fn apply_update(client: &reqwest::Client, asset: &ReleaseAsset) -> Result<
         let _ = std::fs::remove_file(&tmp_bin);
         let install_result: Result<(), String> = (|| {
             std::fs::copy(&new_bin, &tmp_bin).map_err(|e| e.to_string())?;
+            #[cfg(unix)]
             make_executable(&tmp_bin)?;
             std::fs::rename(&tmp_bin, &current_bin).map_err(|e| {
                 format!(
