@@ -83,6 +83,46 @@ test("SQL selection, tree, query plan and connection isolation", async ({ page }
   expect(errors).toEqual([]);
 });
 
+test("connections width follows the divider, persists and adapts to narrow windows", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await login(page);
+  await createFile(page, "resize");
+  const sidebar = page.getByRole("complementary", { name: "Connections" });
+  const divider = page.getByRole("separator", { name: "Connections width" });
+  const toggle = page.getByLabel("Toggle connections");
+  await expect(sidebar).toHaveCSS("width", "256px");
+  await divider.hover();
+  const box = (await divider.boundingBox())!;
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 200, box.y + 50, { steps: 5 });
+  await page.mouse.up();
+  await expect(sidebar).toHaveCSS("width", "456px");
+  await expect(divider).toHaveAttribute("aria-valuenow", "456");
+  await toggle.click();
+  await toggle.click();
+  await expect(sidebar).toHaveCSS("width", "456px");
+  await page.reload();
+  await expect(sidebar).toHaveCSS("width", "456px");
+  await page.setViewportSize({ width: 800, height: 800 });
+  await expect(sidebar).toHaveCSS("width", "400px");
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(sidebar).toBeHidden();
+  await toggle.click();
+  await expect(sidebar).toHaveCSS("width", "288px");
+  await expect(divider).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(sidebar).toHaveCSS("width", "456px");
+  await divider.press("ArrowRight");
+  await expect(sidebar).toHaveCSS("width", "472px");
+  await divider.press("Home");
+  await divider.press("ArrowLeft");
+  await expect(sidebar).toHaveCSS("width", "216px");
+  await divider.press("End");
+  await expect(sidebar).toHaveCSS("width", "640px");
+  await divider.dblclick();
+  await expect(sidebar).toHaveCSS("width", "256px");
+});
+
 test("mobile tree and reviewable assistant output", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 820 });
   await login(page);

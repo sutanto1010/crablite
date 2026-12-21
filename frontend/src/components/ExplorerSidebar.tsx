@@ -1,4 +1,4 @@
-import { Component, For, Show, createMemo, createSignal, createResource } from "solid-js";
+import { Component, For, Show, createMemo, createSignal, createResource, onCleanup } from "solid-js";
 import { A, useLocation, useNavigate } from "@solidjs/router";
 import {
   apiKey, connection, connectDatabase, currentDbPath, databaseSchema, dbFiles, disconnectDatabase,
@@ -91,7 +91,35 @@ const ObjectTree: Component<{ filter: string }> = (props) => (
   }}</For>
 );
 
+const widthKey = "crablite:explorer-width";
+const defaultWidth = 256;
+const minWidth = 216;
+
+function savedWidth() {
+  try {
+    const width = Number(localStorage.getItem(widthKey));
+    if (Number.isFinite(width) && width >= minWidth) return width;
+  } catch { /* Storage is optional. */ }
+  return defaultWidth;
+}
+
 const ExplorerSidebar: Component = () => {
+  const [preferredWidth, setPreferredWidth] = createSignal(savedWidth());
+  const [viewport, setViewport] = createSignal(window.innerWidth);
+  const maxWidth = () => Math.min(640, Math.floor(viewport() / 2));
+  const width = () => Math.min(preferredWidth(), maxWidth());
+  const trackViewport = () => setViewport(window.innerWidth);
+  window.addEventListener("resize", trackViewport);
+  onCleanup(() => window.removeEventListener("resize", trackViewport));
+
+  let dragOffset = 0;
+  function resize(value: number) {
+    setPreferredWidth(Math.max(minWidth, Math.min(maxWidth(), Math.round(value))));
+  }
+  function saveWidth() {
+    try { localStorage.setItem(widthKey, String(preferredWidth())); } catch { /* Keep the in-memory width. */ }
+  }
+
   const navigate = useNavigate();
   const location = useLocation();
   const [search, setSearch] = createSignal("");
@@ -123,7 +151,7 @@ const ExplorerSidebar: Component = () => {
   }
 
   return (
-    <aside aria-label="Connections" class="explorer">
+    <aside id="connections" aria-label="Connections" class="explorer" style={{ width: wideLayout() ? `${width()}px` : undefined }}>
       <div class="pane-title">
         Connections
         <A href="/databases" title="Add connection" class="tool ml-auto" onClick={hideDrawer}><Icon name="add" class="size-4" /></A>
@@ -198,6 +226,32 @@ const ExplorerSidebar: Component = () => {
       <A class="flex items-center gap-2 border-t px-4 py-3 text-xs font-medium text-muted-foreground hover:bg-accent" href="/databases" onClick={hideDrawer}>
         <Icon name="database" class="size-4" />Manage databases
       </A>
+      <Show when={wideLayout()}>
+        <div class="explorer-resizer" role="separator" tabindex="0" aria-label="Connections width"
+          aria-controls="connections" aria-orientation="vertical" aria-valuemin={minWidth} aria-valuemax={maxWidth()}
+          aria-valuenow={width()} aria-valuetext={`${width()} pixels`} title="Drag to resize connections. Double-click to reset."
+          onPointerDown={e => {
+            if (!e.isPrimary || e.button !== 0) return;
+            dragOffset = e.clientX - width();
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={e => {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(e.clientX - dragOffset);
+          }}
+          onLostPointerCapture={saveWidth}
+          onDblClick={() => { resize(defaultWidth); saveWidth(); }}
+          onKeyDown={e => {
+            switch (e.key) {
+              case "ArrowLeft": resize(width() - 16); break;
+              case "ArrowRight": resize(width() + 16); break;
+              case "Home": resize(minWidth); break;
+              case "End": resize(maxWidth()); break;
+              default: return;
+            }
+            e.preventDefault();
+            saveWidth();
+          }} />
+      </Show>
     </aside>
   );
 };

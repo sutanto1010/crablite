@@ -15,6 +15,7 @@ Crablite is a lightweight, self-hosted web workspace for **SQLite and Redis**. O
 ### Workspace
 
 - **Connections** — Crablite remembers each connection in this browser until you remove it. Green dots mark live connections. Select a disconnected entry under **Saved connections** to reconnect.
+- **Resizable sidebar** — On desktop, drag the right edge of the Connections panel or focus the divider and use the left and right arrow keys. Crablite remembers the width in this browser. Double-click the divider to reset it.
 - **Editor tabs** — Preview a table, view, or Redis key in its own tab. Edit a preview to keep it as a draft. Right-click a tab or press `Shift+F10` to rename, duplicate, or close tabs.
 - **Saved queries** — Save SQL and Redis commands per database. Search by name or text, filter by tag, and sort by name, creation date, or last update. Open a saved query or history entry for review before running it.
 - **Session restore** — Reopen Crablite in the same browser to restore open connections, the active editor, and up to 20 tabs per database. Results and recent history stay in memory only.
