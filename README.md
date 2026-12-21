@@ -31,7 +31,8 @@ Crablite is a lightweight, self-hosted web workspace for **SQLite and Redis**. O
 
 ### Redis
 
-- **Key explorer** — Scan by pattern, check types and expiration times, and preview strings, hashes, lists, sets, sorted sets, and streams.
+- **Key explorer** — Scan by pattern, filter by type, and switch between a flat list and a tree of colon-separated prefixes. Each key shows its type and remaining lifetime at scan time.
+- **Value inspector** — Browse collection pages, open individual cells, and expand nested JSON. Copy the original text from either the formatted or raw view.
 - **Console** — Run one command at a time and switch between collection tables and raw replies. The key menu drafts commands to set or remove an expiry, rename a key, or delete it. You decide when to run them.
 
 ### Access
@@ -42,9 +43,16 @@ Sign in with an API key to start a 30-day session with a signed HttpOnly cookie.
 
 ### Redis key explorer
 
-Select a sorted set to see each member’s rank and score. The editor shows the exact command behind the preview.
+Select a sorted set to see each member’s rank and score. The editor keeps the first preview command while the results header shows the command for the current page.
 
 ![Redis in dark mode showing the books:weekly sorted set with ten ranked titles and their scores](doc/workspace-redis.png)
+
+<details>
+<summary><strong>Redis JSON viewer</strong> — browse a key by prefix and inspect its nested values</summary>
+
+![Redis tree expanded to user:42:profile with the profile displayed as collapsible JSON](doc/workspace-redis-json.png)
+
+</details>
 
 ### Tab context menu
 
@@ -145,7 +153,13 @@ For **SQLite**, mount or copy your `.db` files into `DB_DIR`. Choose a file in *
 
 For **Redis**, choose **New connection → Redis**. Enter a URL or choose **Host and port** to set the host, port, database number, optional credentials and TLS. The address must be reachable from the Crablite server. In Docker, use the Redis service name on the shared network. For example, `redis://cache:6379/0` selects database 0 on the service named `cache`. Use `redis://:password@host:6379/1` for password authentication or `rediss://user:password@host:6380/1` for ACL credentials over TLS. Percent-encode special characters in credentials.
 
-Use the **Keys** search box to scan by pattern such as `user:*`. **Scan more** continues from the returned cursor, including when a page has no matches. Select a key to run a preview for a string, hash, list, set, sorted set, or stream. The console accepts one command per run. Try each line separately.
+Use the **Keys** search box to scan by pattern such as `user:*`. Choose a type or switch to **Tree** to group keys like `user:42:profile` under `user:` and `42:`. Filters and group counts cover only the keys scanned so far. A **+** means the scan is incomplete. **Scan more** continues even after an empty page and keeps expanded groups open.
+
+Select a key to preview it. For hashes, lists, sets, sorted sets and streams, use **First**, **Previous** and **Next** to navigate within a tab. Each step reads live data, so results can change between visits. Selecting the key again returns to the first page.
+
+Click any collection cell to inspect its full value. Strings containing a JSON object or array open in **JSON** view. Expand nested values or choose **Raw** to see the original text. **Copy** preserves the original string, including whitespace and large numbers.
+
+The console accepts one command per run. Try each line separately.
 
 ```text
 SET greeting "hello world" EX 60

@@ -66,6 +66,10 @@ The browser posts `{"kind":"sqlite","path":"app.db"}` or `{"kind":"redis","url":
 
 `POST /api/redis/keys` runs a cursor-based scan and pipelines the type and TTL lookups. `POST /api/redis/command` executes a single data command. The console displays the Redis reply and refreshes the key list after a write.
 
+The Key Explorer merges scan pages by the reversible key argument. Type filtering and colon-separated prefix groups use the scanned keys in the browser. Expanding a group sends no additional commands. A nonzero cursor keeps **Scan more** available even when the current page has no matches.
+
+Collection previews retain the executed page commands in memory per tab. Navigating backward reruns a command with its original cursor, range or stream ID. The editor retains the initial command. Editing it clears navigation history. The read-only JSON viewer uses source offsets to preserve numeric precision and copies the original string. Each cell is inspected on demand.
+
 ### 4.2 Database Metadata
 Used for displaying database structure through the read-only Schema Explorer.
 

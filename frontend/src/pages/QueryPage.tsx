@@ -1,9 +1,8 @@
-import { Component, Show, createSignal } from "solid-js";
+import { Component, Show, createSignal, lazy } from "solid-js";
 import { A } from "@solidjs/router";
 import QueryTabs, { renameTab } from "../components/QueryTabs";
 import QueryEditor from "../components/QueryEditor";
 import QueryPanel from "../components/QueryPanel";
-import RedisResult from "../components/RedisResult";
 import DataGrid from "../components/DataGrid";
 import EngineIcon from "../components/EngineIcon";
 import Icon from "../components/Icon";
@@ -12,6 +11,8 @@ import {
   runQuery, isQuerying, setIsSaveModalOpen, panel, setPanel, connection, currentDbPath,
   isConnecting, pushToast,
 } from "../lib/store";
+
+const RedisResult = lazy(() => import("../components/RedisResult"));
 
 const QueryPage: Component = () => {
   const [selection, setSelection] = createSignal("");

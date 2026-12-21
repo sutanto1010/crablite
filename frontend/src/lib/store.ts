@@ -16,6 +16,7 @@ export interface QueryTab {
     pageSize: number;
     executedSql?: string;
     preview?: string;
+    redisPages?: string[];
 }
 
 export interface Toast {
@@ -574,7 +575,7 @@ export const updateTab = (id: string, patch: Partial<QueryTab>) => {
     setTabs((prev) => prev.map((t) => {
         if (t.id !== id) return t;
         const edited = patch.sql !== undefined && patch.sql !== t.sql;
-        return { ...t, ...(edited && { preview: undefined }), ...patch };
+        return { ...t, ...(edited && { preview: undefined, redisPages: undefined }), ...patch };
     }));
 };
 
@@ -605,14 +606,34 @@ export const closeTabs = (ids: string[], fallbackId?: string) => {
     });
 };
 
-export const runQuery = async (sqlOverride?: string, pageOverride?: number) => {
+export const runQuery = (sqlOverride?: string, pageOverride?: number) => executeQuery(sqlOverride, pageOverride);
+
+// Store commands, not replies. Previous must replay the actual cursor or stream ID.
+export const runRedisPage = (target: "first" | "previous" | { next: string }) => {
+    const pages = activeTab().redisPages;
+    if (!pages || !isRedis()) return;
+    const history = typeof target === "string"
+        ? pages.slice(0, target === "first" ? 1 : -1)
+        : [...pages, target.next];
+    if (history.length) return executeQuery(history.at(-1), undefined, history);
+};
+
+async function executeQuery(sqlOverride?: string, pageOverride?: number, redisPages?: string[]) {
     const tab = activeTab();
     const sql = (sqlOverride ?? tab.sql).trim();
     const source = connection();
     if (!source || !sql || isQuerying() || isConnecting()) return;
     const setResult = (result: QueryResult) => {
         if (connection() !== source) return;
-        updateTab(tab.id, { result, executedSql: sql });
+        const patch: Partial<QueryTab> = { result, executedSql: sql };
+        if (source.kind === "redis") {
+            // An edit during the request may have turned the preview into a draft.
+            const preview = tabs().find(item => item.id === tab.id)?.preview;
+            patch.redisPages = preview && !result.error
+                ? redisPages ?? (sql === preview ? [sql] : undefined)
+                : undefined;
+        }
+        updateTab(tab.id, patch);
     };
     const pageSize = tab.pageSize;
     const page = pageOverride ?? 1;
@@ -636,7 +657,8 @@ export const runQuery = async (sqlOverride?: string, pageOverride?: number) => {
         }
     } catch (error: any) {
         if (source !== connection()) return;
-        setResult({
+        // A failed page request should leave the current page available to retry.
+        if (!redisPages) setResult({
             columns: [],
             rows: [],
             executionTime: performance.now() - startTime,
@@ -646,7 +668,7 @@ export const runQuery = async (sqlOverride?: string, pageOverride?: number) => {
     } finally {
         setIsQuerying(false);
     }
-};
+}
 
 export const openPreview = async (name: string, sql: string) => {
     if (isConnecting() || isQuerying()) return;

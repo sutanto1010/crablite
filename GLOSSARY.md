@@ -11,7 +11,13 @@ An open SQLite file or Redis database. A workspace can keep several connections 
 A tab opened by selecting a table, view or Redis key. Selecting the same object refreshes its preview. Editing its statement turns the tab into a draft, which later previews leave intact.
 
 **Key Explorer**
-A Redis key browser using cursor-based scans, optional glob patterns, type information, time to live, and type-specific preview commands.
+A Redis key browser that scans by glob pattern. Its type filter, list and prefix tree operate on the keys scanned so far. Each key shows its type and time to live at scan time.
+
+**Prefix group**
+A collapsible group of scanned Redis keys that share a colon-separated prefix. For example, `user:42:profile` belongs to `user:` and `user:42:`. A group is a display convention and has no Redis commands of its own.
+
+**Collection preview**
+A read-only table for a Redis hash, list, set, sorted set or stream. Each preview tab remembers the page commands for backward navigation. Opening a cell shows its full value, including a collapsible view for JSON objects and arrays.
 
 **Schema Explorer**:
 A read-only inspection experience encompassing Table Schema, Database Schema, and SQLite Internals.
